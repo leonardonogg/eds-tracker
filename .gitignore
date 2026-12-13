@@ -1,0 +1,33 @@
+# Local AI configs & planning docs (never commit)
+AGENTS.md
+.agents/
+docs/project-plan.md
+docs/specs/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Real bank statements (keep synthetic test fixtures trackable)
+/statements/
+*.csv
+*.ofx
+!backend/src/test/resources/**/*.csv
+!backend/src/test/resources/**/*.ofx
+
+# Java / Maven
+target/
+*.log
+
+# Frontend (Node / Vite)
+node_modules/
+dist/
+.vite/
+
+# IDE & OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
