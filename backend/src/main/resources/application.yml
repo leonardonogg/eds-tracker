@@ -1,0 +1,16 @@
+spring:
+  application:
+    name: eds-tracker-backend
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/eds_tracker}
+    username: ${DB_USERNAME:eds_user}
+    password: ${DB_PASSWORD:eds_password}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+
+management:
+  endpoint:
+    health:
+      show-details: always
