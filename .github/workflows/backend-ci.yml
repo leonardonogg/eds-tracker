@@ -30,4 +30,6 @@ jobs:
           cache-dependency-path: backend/pom.xml
 
       - name: Run Maven tests
+        env:
+          MVNW_REPOURL: https://maven-central.storage-download.googleapis.com/maven2
         run: ./mvnw -B test
