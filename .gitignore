@@ -10,7 +10,7 @@ docs/specs/
 !.env.example
 
 # Real bank statements (keep synthetic test fixtures trackable)
-/statements/
+docs/statements/
 *.csv
 *.ofx
 !backend/src/test/resources/**/*.csv
