@@ -12,7 +12,7 @@
 	<artifactId>eds-tracker-backend</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
 	<name>eds-tracker-backend</name>
-	<description>EDS Tracker personal finance backend</description>
+	<description>EDs Tracker personal finance backend</description>
 	<url/>
 	<licenses>
 		<license/>

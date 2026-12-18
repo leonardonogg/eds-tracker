@@ -12,7 +12,7 @@ public class OpenApiConfig {
 	public OpenAPI edsTrackerOpenApi() {
 		return new OpenAPI()
 				.info(new Info()
-						.title("EDS Tracker API")
+						.title("EDs Tracker API")
 						.version("v1")
 						.description("Personal finance backend API for accounts, categories, transactions, balance reconciliation, and CSV statement imports."));
 	}
