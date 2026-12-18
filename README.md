@@ -1,4 +1,4 @@
-# EDS Tracker
+# EDs Tracker
 
 A local-first personal finance web application for tracking expenses, bank statements, and credit card installments.
 

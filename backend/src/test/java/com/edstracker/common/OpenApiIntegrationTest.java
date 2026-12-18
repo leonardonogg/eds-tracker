@@ -24,7 +24,7 @@ class OpenApiIntegrationTest {
 				.hasStatusOk()
 				.bodyJson();
 
-		body.extractingPath("$.info.title").isEqualTo("EDS Tracker API");
+		body.extractingPath("$.info.title").isEqualTo("EDs Tracker API");
 		body.extractingPath("$.openapi").asString().startsWith("3.");
 	}
 
