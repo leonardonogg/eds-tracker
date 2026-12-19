@@ -3,12 +3,15 @@ package com.edstracker.common.exception;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -42,6 +45,33 @@ public class GlobalExceptionHandler {
 		}
 		problemDetail.setProperty("errors", errors);
 		return problemDetail;
+	}
+
+	@ExceptionHandler(MethodArgumentTypeMismatchException.class)
+	public ProblemDetail handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
+		String name = ex.getName();
+		String detail = (name != null && !name.isBlank())
+				? "Invalid value for parameter '" + name + "'"
+				: "Invalid request parameter";
+		return createProblemDetail(HttpStatus.BAD_REQUEST, "Bad Request", detail);
+	}
+
+	@ExceptionHandler(HttpMessageNotReadableException.class)
+	public ProblemDetail handleMessageNotReadable(HttpMessageNotReadableException ex) {
+		return createProblemDetail(
+				HttpStatus.BAD_REQUEST,
+				"Bad Request",
+				"Malformed request body or invalid field value"
+		);
+	}
+
+	@ExceptionHandler(DataIntegrityViolationException.class)
+	public ProblemDetail handleDataIntegrityViolation(DataIntegrityViolationException ex) {
+		return createProblemDetail(
+				HttpStatus.CONFLICT,
+				"Conflict",
+				"Operation conflicts with existing data"
+		);
 	}
 
 	private ProblemDetail createProblemDetail(HttpStatus status, String title, String detail) {

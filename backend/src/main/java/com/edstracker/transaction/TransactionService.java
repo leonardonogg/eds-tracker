@@ -97,6 +97,9 @@ public class TransactionService {
 	@Transactional
 	public TransactionResponse update(Long id, TransactionRequest request) {
 		Transaction transaction = findTransactionWithDetailsOrThrow(id);
+		if (transaction.getFingerprint() != null && !transaction.getAccount().getId().equals(request.accountId())) {
+			throw new BadRequestException("Cannot change account of an imported transaction");
+		}
 		validateTypeAndDirection(request.type(), request.direction());
 		Account account = findAccountOrThrow(request.accountId());
 		Category category = findCategoryOrNull(request.categoryId());
