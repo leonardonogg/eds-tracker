@@ -1,0 +1,637 @@
+package com.edstracker.transaction;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+
+import com.edstracker.TestcontainersConfiguration;
+import com.edstracker.account.Account;
+import com.edstracker.account.AccountRepository;
+import com.edstracker.account.AccountType;
+import com.edstracker.category.Category;
+import com.edstracker.category.CategoryRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.assertj.MockMvcTester;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@Import(TestcontainersConfiguration.class)
+@SpringBootTest
+@AutoConfigureMockMvc
+class TransactionControllerIntegrationTest {
+
+	@Autowired
+	private MockMvcTester mockMvc;
+
+	@Autowired
+	private TransactionRepository transactionRepository;
+
+	@Autowired
+	private AccountRepository accountRepository;
+
+	@Autowired
+	private CategoryRepository categoryRepository;
+
+	private Account primaryAccount;
+	private Account secondaryAccount;
+	private Category groceriesCategory;
+	private Category salaryCategory;
+
+	@BeforeEach
+	void setUp() {
+		transactionRepository.deleteAll();
+		categoryRepository.deleteAll();
+		accountRepository.deleteAll();
+
+		primaryAccount = accountRepository.save(new Account("Nubank Checking", "Nubank", AccountType.CHECKING));
+		secondaryAccount = accountRepository.save(new Account("Mercado Pago", "Mercado Pago", AccountType.CHECKING));
+		groceriesCategory = categoryRepository.save(new Category("Groceries"));
+		salaryCategory = categoryRepository.save(new Category("Salary"));
+	}
+
+	@Test
+	void supportsFullCrudLifecycleWithTrimmingAndLocationHeader() {
+		var createResult = mockMvc.post()
+				.uri("/api/transactions")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "accountId": %d,
+						  "categoryId": %d,
+						  "transactionDate": "2026-12-10",
+						  "description": "  Supermarket Run  ",
+						  "amount": 125.5,
+						  "type": "EXPENSE",
+						  "direction": "OUTFLOW"
+						}
+						""".formatted(primaryAccount.getId(), groceriesCategory.getId()))
+				.exchange();
+
+		Transaction created = transactionRepository.findAll().getFirst();
+		var createBody = assertThat(createResult)
+				.hasStatus(201)
+				.hasHeader("Location", "http://localhost/api/transactions/" + created.getId())
+				.bodyJson();
+
+		createBody.extractingPath("$.id").isEqualTo(created.getId().intValue());
+		createBody.extractingPath("$.accountId").isEqualTo(primaryAccount.getId().intValue());
+		createBody.extractingPath("$.accountName").isEqualTo("Nubank Checking");
+		createBody.extractingPath("$.categoryId").isEqualTo(groceriesCategory.getId().intValue());
+		createBody.extractingPath("$.categoryName").isEqualTo("Groceries");
+		createBody.extractingPath("$.transactionDate").isEqualTo("2026-12-10");
+		createBody.extractingPath("$.description").isEqualTo("Supermarket Run");
+		createBody.extractingPath("$.amount").asNumber()
+				.satisfies(amount -> assertThat(new BigDecimal(amount.toString())).isEqualByComparingTo("125.50"));
+		createBody.extractingPath("$.type").isEqualTo("EXPENSE");
+		createBody.extractingPath("$.direction").isEqualTo("OUTFLOW");
+		createBody.extractingPath("$.externalId").isNull();
+		createBody.extractingPath("$.createdAt").isNotNull();
+		createBody.extractingPath("$.updatedAt").isNotNull();
+
+		assertThat(created.getExternalId()).isNull();
+		assertThat(created.getFingerprint()).isNull();
+		assertThat(created.getAmount()).isEqualTo(new BigDecimal("125.50"));
+
+		// Create without category
+		var uncategorizedBody = assertThat(mockMvc.post()
+				.uri("/api/transactions")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "accountId": %d,
+						  "transactionDate": "2026-12-11",
+						  "description": "Cash tip",
+						  "amount": 20.00,
+						  "type": "EXPENSE",
+						  "direction": "OUTFLOW"
+						}
+						""".formatted(primaryAccount.getId())))
+				.hasStatus(201)
+				.bodyJson();
+		uncategorizedBody.extractingPath("$.categoryId").isNull();
+		uncategorizedBody.extractingPath("$.categoryName").isNull();
+
+		// GET /{id}
+		var getBody = assertThat(mockMvc.get().uri("/api/transactions/{id}", created.getId()))
+				.hasStatusOk()
+				.bodyJson();
+		getBody.extractingPath("$.id").isEqualTo(created.getId().intValue());
+		getBody.extractingPath("$.accountName").isEqualTo("Nubank Checking");
+		getBody.extractingPath("$.categoryName").isEqualTo("Groceries");
+
+		// PUT /{id} changing account and clearing category
+		var updateBody = assertThat(mockMvc.put()
+				.uri("/api/transactions/{id}", created.getId())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "accountId": %d,
+						  "categoryId": null,
+						  "transactionDate": "2026-12-12",
+						  "description": "  Monthly Salary  ",
+						  "amount": 5000.00,
+						  "type": "INCOME",
+						  "direction": "INFLOW"
+						}
+						""".formatted(secondaryAccount.getId())))
+				.hasStatusOk()
+				.bodyJson();
+
+		updateBody.extractingPath("$.id").isEqualTo(created.getId().intValue());
+		updateBody.extractingPath("$.accountId").isEqualTo(secondaryAccount.getId().intValue());
+		updateBody.extractingPath("$.accountName").isEqualTo("Mercado Pago");
+		updateBody.extractingPath("$.categoryId").isNull();
+		updateBody.extractingPath("$.categoryName").isNull();
+		updateBody.extractingPath("$.transactionDate").isEqualTo("2026-12-12");
+		updateBody.extractingPath("$.description").isEqualTo("Monthly Salary");
+		updateBody.extractingPath("$.amount").asNumber()
+				.satisfies(amount -> assertThat(new BigDecimal(amount.toString())).isEqualByComparingTo("5000.00"));
+		updateBody.extractingPath("$.type").isEqualTo("INCOME");
+		updateBody.extractingPath("$.direction").isEqualTo("INFLOW");
+
+		// PUT /{id} assigning a category again
+		var recategorizeBody = assertThat(mockMvc.put()
+				.uri("/api/transactions/{id}", created.getId())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "accountId": %d,
+						  "categoryId": %d,
+						  "transactionDate": "2026-12-12",
+						  "description": "Monthly Salary",
+						  "amount": 5000.00,
+						  "type": "INCOME",
+						  "direction": "INFLOW"
+						}
+						""".formatted(secondaryAccount.getId(), salaryCategory.getId())))
+				.hasStatusOk()
+				.bodyJson();
+		recategorizeBody.extractingPath("$.categoryId").isEqualTo(salaryCategory.getId().intValue());
+		recategorizeBody.extractingPath("$.categoryName").isEqualTo("Salary");
+
+		// DELETE /{id}
+		assertThat(mockMvc.delete().uri("/api/transactions/{id}", created.getId()))
+				.hasStatus(204);
+
+		assertThat(mockMvc.get().uri("/api/transactions/{id}", created.getId()))
+				.hasStatus(404)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
+	}
+
+	@Test
+	void returns400ProblemDetailOnValidationErrors() {
+		var nullBody = assertThat(mockMvc.post()
+				.uri("/api/transactions")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{}"))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+
+		nullBody.extractingPath("$.title").isEqualTo("Validation Failed");
+		nullBody.extractingPath("$.errors.accountId").isNotNull();
+		nullBody.extractingPath("$.errors.transactionDate").isNotNull();
+		nullBody.extractingPath("$.errors.description").isNotNull();
+		nullBody.extractingPath("$.errors.amount").isNotNull();
+		nullBody.extractingPath("$.errors.type").isNotNull();
+		nullBody.extractingPath("$.errors.direction").isNotNull();
+
+		var blankAndLongBody = assertThat(mockMvc.post()
+				.uri("/api/transactions")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "accountId": %d,
+						  "transactionDate": "2026-12-10",
+						  "description": "   ",
+						  "amount": 0,
+						  "type": "EXPENSE",
+						  "direction": "OUTFLOW"
+						}
+						""".formatted(primaryAccount.getId())))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+		blankAndLongBody.extractingPath("$.errors.description").isNotNull();
+		blankAndLongBody.extractingPath("$.errors.amount").isNotNull();
+
+		assertThat(mockMvc.post()
+				.uri("/api/transactions")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "accountId": %d,
+						  "transactionDate": "2026-12-10",
+						  "description": "%s",
+						  "amount": -5.00,
+						  "type": "EXPENSE",
+						  "direction": "OUTFLOW"
+						}
+						""".formatted(primaryAccount.getId(), "x".repeat(501))))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson()
+				.satisfies(json -> {
+					assertThat(json).extractingPath("$.errors.description").asString().contains("500");
+					assertThat(json).extractingPath("$.errors.amount").isNotNull();
+				});
+
+		assertThat(mockMvc.post()
+				.uri("/api/transactions")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "accountId": %d,
+						  "transactionDate": "2026-12-10",
+						  "description": "Too precise",
+						  "amount": 10.123,
+						  "type": "EXPENSE",
+						  "direction": "OUTFLOW"
+						}
+						""".formatted(primaryAccount.getId())))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson()
+				.extractingPath("$.errors.amount").isNotNull();
+	}
+
+	@Test
+	void validatesTypeAndDirectionCompatibilityOnCreateAndUpdate() {
+		// Invalid combinations on POST
+		assertInvalidTypeDirectionPost("INCOME", "OUTFLOW");
+		assertInvalidTypeDirectionPost("REFUND", "OUTFLOW");
+		assertInvalidTypeDirectionPost("EXPENSE", "INFLOW");
+
+		// Valid combinations including REFUND+INFLOW and TRANSFER/SAVING in both directions
+		Transaction existing = saveTransaction(
+				primaryAccount, null, LocalDate.of(2026, 12, 10),
+				"Refund", "15.00", TransactionType.REFUND, TransactionDirection.INFLOW, null, null
+		);
+		assertValidTypeDirectionPost("TRANSFER", "INFLOW");
+		assertValidTypeDirectionPost("TRANSFER", "OUTFLOW");
+		assertValidTypeDirectionPost("SAVING", "INFLOW");
+		assertValidTypeDirectionPost("SAVING", "OUTFLOW");
+
+		// Invalid combination on PUT
+		var updateInvalid = assertThat(mockMvc.put()
+				.uri("/api/transactions/{id}", existing.getId())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "accountId": %d,
+						  "transactionDate": "2026-12-10",
+						  "description": "Bad update",
+						  "amount": 15.00,
+						  "type": "EXPENSE",
+						  "direction": "INFLOW"
+						}
+						""".formatted(primaryAccount.getId())))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+		updateInvalid.extractingPath("$.title").isEqualTo("Bad Request");
+	}
+
+	@Test
+	void returns404ProblemDetailForMissingResources() {
+		assertThat(mockMvc.get().uri("/api/transactions/{id}", 99999L))
+				.hasStatus(404)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson()
+				.extractingPath("$.title").isEqualTo("Resource Not Found");
+
+		assertThat(mockMvc.delete().uri("/api/transactions/{id}", 99999L))
+				.hasStatus(404)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
+
+		// Missing accountId on POST
+		assertThat(mockMvc.post()
+				.uri("/api/transactions")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "accountId": 99999,
+						  "transactionDate": "2026-12-10",
+						  "description": "Coffee",
+						  "amount": 10.00,
+						  "type": "EXPENSE",
+						  "direction": "OUTFLOW"
+						}
+						"""))
+				.hasStatus(404)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
+
+		// Missing categoryId on POST
+		assertThat(mockMvc.post()
+				.uri("/api/transactions")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "accountId": %d,
+						  "categoryId": 99999,
+						  "transactionDate": "2026-12-10",
+						  "description": "Coffee",
+						  "amount": 10.00,
+						  "type": "EXPENSE",
+						  "direction": "OUTFLOW"
+						}
+						""".formatted(primaryAccount.getId())))
+				.hasStatus(404)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
+
+		Transaction existing = saveTransaction(
+				primaryAccount, null, LocalDate.of(2026, 12, 10),
+				"Lunch", "35.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null
+		);
+
+		// Missing transaction ID on PUT
+		assertThat(mockMvc.put()
+				.uri("/api/transactions/{id}", 99999L)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "accountId": %d,
+						  "transactionDate": "2026-12-10",
+						  "description": "Updated",
+						  "amount": 35.00,
+						  "type": "EXPENSE",
+						  "direction": "OUTFLOW"
+						}
+						""".formatted(primaryAccount.getId())))
+				.hasStatus(404)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
+
+		// Missing accountId on PUT
+		assertThat(mockMvc.put()
+				.uri("/api/transactions/{id}", existing.getId())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "accountId": 99999,
+						  "transactionDate": "2026-12-10",
+						  "description": "Updated",
+						  "amount": 35.00,
+						  "type": "EXPENSE",
+						  "direction": "OUTFLOW"
+						}
+						"""))
+				.hasStatus(404)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
+
+		// Missing categoryId on PUT
+		assertThat(mockMvc.put()
+				.uri("/api/transactions/{id}", existing.getId())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "accountId": %d,
+						  "categoryId": 99999,
+						  "transactionDate": "2026-12-10",
+						  "description": "Updated",
+						  "amount": 35.00,
+						  "type": "EXPENSE",
+						  "direction": "OUTFLOW"
+						}
+						""".formatted(primaryAccount.getId())))
+				.hasStatus(404)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
+	}
+
+	@Test
+	void supportsFilteringCombinationsAndEscapesSearchWildcards() {
+		saveTransaction(primaryAccount, groceriesCategory, LocalDate.of(2026, 12, 1),
+				"Market 100% Fresh", "120.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null);
+		saveTransaction(primaryAccount, salaryCategory, LocalDate.of(2026, 12, 5),
+				"Company_Payroll", "5000.00", TransactionType.INCOME, TransactionDirection.INFLOW, null, null);
+		saveTransaction(primaryAccount, null, LocalDate.of(2026, 12, 10),
+				"Cofrinho deposit", "300.00", TransactionType.SAVING, TransactionDirection.OUTFLOW, null, null);
+		saveTransaction(secondaryAccount, groceriesCategory, LocalDate.of(2026, 12, 15),
+				"Bakery 1000", "25.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null);
+		saveTransaction(secondaryAccount, null, LocalDate.of(2026, 12, 20),
+				"Merchant refund", "40.00", TransactionType.REFUND, TransactionDirection.INFLOW, null, null);
+
+		// accountId
+		assertDescriptions(mockMvc.get().uri("/api/transactions").queryParam("accountId", secondaryAccount.getId().toString()),
+				"Merchant refund", "Bakery 1000");
+
+		// categoryId
+		assertDescriptions(mockMvc.get().uri("/api/transactions").queryParam("categoryId", groceriesCategory.getId().toString()),
+				"Bakery 1000", "Market 100% Fresh");
+
+		// uncategorized=true
+		assertDescriptions(mockMvc.get().uri("/api/transactions").queryParam("uncategorized", "true"),
+				"Merchant refund", "Cofrinho deposit");
+
+		// uncategorized=false
+		assertDescriptions(mockMvc.get().uri("/api/transactions").queryParam("uncategorized", "false"),
+				"Bakery 1000", "Company_Payroll", "Market 100% Fresh");
+
+		// type and direction
+		assertDescriptions(mockMvc.get().uri("/api/transactions")
+						.queryParam("type", "EXPENSE")
+						.queryParam("direction", "OUTFLOW"),
+				"Bakery 1000", "Market 100% Fresh");
+
+		// date range
+		assertDescriptions(mockMvc.get().uri("/api/transactions")
+						.queryParam("startDate", "2026-12-05")
+						.queryParam("endDate", "2026-12-15"),
+				"Bakery 1000", "Cofrinho deposit", "Company_Payroll");
+
+		// case-insensitive search + blank search ignored
+		assertDescriptions(mockMvc.get().uri("/api/transactions").queryParam("search", "  PAYROLL "),
+				"Company_Payroll");
+		assertDescriptions(mockMvc.get().uri("/api/transactions").queryParam("search", "   "),
+				"Merchant refund", "Bakery 1000", "Cofrinho deposit", "Company_Payroll", "Market 100% Fresh");
+
+		// LIKE wildcard escaping (% and _)
+		assertDescriptions(mockMvc.get().uri("/api/transactions").queryParam("search", "100%"),
+				"Market 100% Fresh");
+		assertDescriptions(mockMvc.get().uri("/api/transactions").queryParam("search", "company_pay"),
+				"Company_Payroll");
+
+		// Combined filters
+		assertDescriptions(mockMvc.get().uri("/api/transactions")
+						.queryParam("accountId", primaryAccount.getId().toString())
+						.queryParam("uncategorized", "true")
+						.queryParam("startDate", "2026-12-01")
+						.queryParam("endDate", "2026-12-31")
+						.queryParam("search", "cofrinho"),
+				"Cofrinho deposit");
+
+		// Invalid date range -> 400
+		assertThat(mockMvc.get().uri("/api/transactions")
+				.queryParam("startDate", "2026-12-20")
+				.queryParam("endDate", "2026-12-01"))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
+
+		// Conflicting categoryId and uncategorized=true -> 400
+		assertThat(mockMvc.get().uri("/api/transactions")
+				.queryParam("categoryId", groceriesCategory.getId().toString())
+				.queryParam("uncategorized", "true"))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
+	}
+
+	@Test
+	void supportsPaginationSortingAndRejectsUnknownSortField() {
+		Transaction older = saveTransaction(primaryAccount, null, LocalDate.of(2026, 12, 1),
+				"Older", "50.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null);
+		Transaction sameDayFirst = saveTransaction(primaryAccount, null, LocalDate.of(2026, 12, 10),
+				"Same day first", "20.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null);
+		Transaction sameDaySecond = saveTransaction(primaryAccount, null, LocalDate.of(2026, 12, 10),
+				"Same day second", "100.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null);
+
+		// Default sort: transactionDate DESC, id DESC
+		var page0 = assertThat(mockMvc.get().uri("/api/transactions?page=0&size=2"))
+				.hasStatusOk()
+				.bodyJson();
+		page0.extractingPath("$.content[*].id")
+				.asArray()
+				.containsExactly(sameDaySecond.getId().intValue(), sameDayFirst.getId().intValue());
+		page0.extractingPath("$.page").isEqualTo(0);
+		page0.extractingPath("$.size").isEqualTo(2);
+		page0.extractingPath("$.totalElements").isEqualTo(3);
+		page0.extractingPath("$.totalPages").isEqualTo(2);
+		page0.extractingPath("$.first").isEqualTo(true);
+		page0.extractingPath("$.last").isEqualTo(false);
+
+		var page1 = assertThat(mockMvc.get().uri("/api/transactions?page=1&size=2"))
+				.hasStatusOk()
+				.bodyJson();
+		page1.extractingPath("$.content[*].id")
+				.asArray()
+				.containsExactly(older.getId().intValue());
+		page1.extractingPath("$.first").isEqualTo(false);
+		page1.extractingPath("$.last").isEqualTo(true);
+
+		// Explicit sort by amount ascending
+		var sortedByAmount = assertThat(mockMvc.get().uri("/api/transactions?sort=amount,asc"))
+				.hasStatusOk()
+				.bodyJson();
+		sortedByAmount.extractingPath("$.content[*].description")
+				.asArray()
+				.containsExactly("Same day first", "Older", "Same day second");
+
+		// Invalid sort property -> 400
+		assertThat(mockMvc.get().uri("/api/transactions?sort=fingerprint,asc"))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson()
+				.extractingPath("$.title").isEqualTo("Bad Request");
+	}
+
+	@Test
+	void preservesExternalIdAndFingerprintOnUpdate() {
+		String originalExternalId = "nu-ext-12345";
+		String originalFingerprint = "a".repeat(64);
+		Transaction imported = saveTransaction(
+				primaryAccount, null, LocalDate.of(2026, 12, 8),
+				"Imported Coffee", "15.75", TransactionType.EXPENSE, TransactionDirection.OUTFLOW,
+				originalExternalId, originalFingerprint
+		);
+
+		var updateBody = assertThat(mockMvc.put()
+				.uri("/api/transactions/{id}", imported.getId())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "accountId": %d,
+						  "categoryId": %d,
+						  "transactionDate": "2026-12-09",
+						  "description": "Specialty Coffee",
+						  "amount": 18.00,
+						  "type": "EXPENSE",
+						  "direction": "OUTFLOW"
+						}
+						""".formatted(secondaryAccount.getId(), groceriesCategory.getId())))
+				.hasStatusOk()
+				.bodyJson();
+
+		updateBody.extractingPath("$.externalId").isEqualTo(originalExternalId);
+		updateBody.extractingPath("$.description").isEqualTo("Specialty Coffee");
+
+		Transaction reloaded = transactionRepository.findById(imported.getId()).orElseThrow();
+		assertThat(reloaded.getExternalId()).isEqualTo(originalExternalId);
+		assertThat(reloaded.getFingerprint()).isEqualTo(originalFingerprint);
+		assertThat(reloaded.getDescription()).isEqualTo("Specialty Coffee");
+		assertThat(reloaded.getAmount()).isEqualTo(new BigDecimal("18.00"));
+	}
+
+	private void assertInvalidTypeDirectionPost(String type, String direction) {
+		assertThat(mockMvc.post()
+				.uri("/api/transactions")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "accountId": %d,
+						  "transactionDate": "2026-12-10",
+						  "description": "Invalid pair",
+						  "amount": 10.00,
+						  "type": "%s",
+						  "direction": "%s"
+						}
+						""".formatted(primaryAccount.getId(), type, direction)))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson()
+				.extractingPath("$.title").isEqualTo("Bad Request");
+	}
+
+	private void assertValidTypeDirectionPost(String type, String direction) {
+		assertThat(mockMvc.post()
+				.uri("/api/transactions")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "accountId": %d,
+						  "transactionDate": "2026-12-10",
+						  "description": "Valid pair",
+						  "amount": 10.00,
+						  "type": "%s",
+						  "direction": "%s"
+						}
+						""".formatted(primaryAccount.getId(), type, direction)))
+				.hasStatus(201);
+	}
+
+	private void assertDescriptions(MockMvcTester.MockMvcRequestBuilder request, String... expectedDescriptions) {
+		assertThat(request)
+				.hasStatusOk()
+				.bodyJson()
+				.extractingPath("$.content[*].description")
+				.asArray()
+				.containsExactly((Object[]) expectedDescriptions);
+	}
+
+	private Transaction saveTransaction(
+			Account account,
+			Category category,
+			LocalDate date,
+			String description,
+			String amount,
+			TransactionType type,
+			TransactionDirection direction,
+			String externalId,
+			String fingerprint
+	) {
+		return transactionRepository.save(new Transaction(
+				account,
+				category,
+				date,
+				description,
+				new BigDecimal(amount),
+				type,
+				direction,
+				externalId,
+				fingerprint
+		));
+	}
+
+}
