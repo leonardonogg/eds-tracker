@@ -10,6 +10,8 @@ import org.springframework.data.repository.query.Param;
 
 public interface TransactionRepository extends JpaRepository<Transaction, Long>, JpaSpecificationExecutor<Transaction> {
 
+	boolean existsByAccountId(Long accountId);
+
 	@Query("""
 			SELECT t.fingerprint
 			FROM Transaction t
