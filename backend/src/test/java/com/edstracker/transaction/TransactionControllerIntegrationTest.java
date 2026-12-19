@@ -528,6 +528,114 @@ class TransactionControllerIntegrationTest {
 	}
 
 	@Test
+	void capsPageSizeAt100() {
+		var body = assertThat(mockMvc.get().uri("/api/transactions?size=500"))
+				.hasStatusOk()
+				.bodyJson();
+
+		body.extractingPath("$.size").isEqualTo(100);
+	}
+
+	@Test
+	void breaksEqualAmountTiesByIdDescOnCustomSort() {
+		Transaction low = saveTransaction(primaryAccount, null, LocalDate.of(2026, 12, 1),
+				"Low", "20.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null);
+		Transaction tieFirst = saveTransaction(primaryAccount, null, LocalDate.of(2026, 12, 5),
+				"Tie first", "50.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null);
+		Transaction tieSecond = saveTransaction(primaryAccount, null, LocalDate.of(2026, 12, 2),
+				"Tie second", "50.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null);
+		Transaction high = saveTransaction(primaryAccount, null, LocalDate.of(2026, 12, 10),
+				"High", "100.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null);
+
+		var body = assertThat(mockMvc.get().uri("/api/transactions?sort=amount,asc"))
+				.hasStatusOk()
+				.bodyJson();
+
+		body.extractingPath("$.content[*].id")
+				.asArray()
+				.containsExactly(
+						low.getId().intValue(),
+						tieSecond.getId().intValue(),
+						tieFirst.getId().intValue(),
+						high.getId().intValue()
+				);
+	}
+
+	@Test
+	void returns400ProblemDetailForInvalidParametersAndMalformedBody() {
+		var invalidPathId = assertThat(mockMvc.get().uri("/api/transactions/not-a-number"))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+		invalidPathId.extractingPath("$.title").isEqualTo("Bad Request");
+		invalidPathId.extractingPath("$.detail").isEqualTo("Invalid value for parameter 'id'");
+
+		var invalidEnumParam = assertThat(mockMvc.get().uri("/api/transactions?type=INVALID_TYPE"))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+		invalidEnumParam.extractingPath("$.title").isEqualTo("Bad Request");
+		invalidEnumParam.extractingPath("$.detail").isEqualTo("Invalid value for parameter 'type'");
+
+		var invalidDateParam = assertThat(mockMvc.get().uri("/api/transactions?startDate=not-a-date"))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+		invalidDateParam.extractingPath("$.title").isEqualTo("Bad Request");
+		invalidDateParam.extractingPath("$.detail").isEqualTo("Invalid value for parameter 'startDate'");
+
+		var malformedJson = assertThat(mockMvc.post()
+				.uri("/api/transactions")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{bad json"))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+		malformedJson.extractingPath("$.title").isEqualTo("Bad Request");
+		malformedJson.extractingPath("$.detail").isEqualTo("Malformed request body or invalid field value");
+
+		var invalidBodyEnum = assertThat(mockMvc.post()
+				.uri("/api/transactions")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "accountId": %d,
+						  "transactionDate": "2026-12-10",
+						  "description": "Invalid enum",
+						  "amount": 10.00,
+						  "type": "BOGUS",
+						  "direction": "OUTFLOW"
+						}
+						""".formatted(primaryAccount.getId())))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+		invalidBodyEnum.extractingPath("$.title").isEqualTo("Bad Request");
+		invalidBodyEnum.extractingPath("$.detail").isEqualTo("Malformed request body or invalid field value");
+	}
+
+	@Test
+	void returnsProblemDetailForUnknownEndpointAndUnsupportedMethod() {
+		var notFoundBody = assertThat(mockMvc.get().uri("/api/nonexistent-endpoint"))
+				.hasStatus(404)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+		notFoundBody.extractingPath("$.status").isEqualTo(404);
+		notFoundBody.extractingPath("$.title").isEqualTo("Resource Not Found");
+		notFoundBody.extractingPath("$.detail").isEqualTo("The requested endpoint does not exist");
+
+		var methodNotAllowedResult = mockMvc.delete().uri("/api/transactions").exchange();
+		var methodNotAllowedBody = assertThat(methodNotAllowedResult)
+				.hasStatus(405)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+		assertThat(methodNotAllowedResult.getResponse().getHeader("Allow")).isNotBlank();
+		methodNotAllowedBody.extractingPath("$.status").isEqualTo(405);
+		methodNotAllowedBody.extractingPath("$.title").isEqualTo("Method Not Allowed");
+		methodNotAllowedBody.extractingPath("$.detail").isEqualTo("HTTP method 'DELETE' is not supported for this endpoint");
+	}
+
+	@Test
 	void preservesExternalIdAndFingerprintOnUpdate() {
 		String originalExternalId = "nu-ext-12345";
 		String originalFingerprint = "a".repeat(64);
@@ -550,7 +658,7 @@ class TransactionControllerIntegrationTest {
 						  "type": "EXPENSE",
 						  "direction": "OUTFLOW"
 						}
-						""".formatted(secondaryAccount.getId(), groceriesCategory.getId())))
+						""".formatted(primaryAccount.getId(), groceriesCategory.getId())))
 				.hasStatusOk()
 				.bodyJson();
 
@@ -558,10 +666,47 @@ class TransactionControllerIntegrationTest {
 		updateBody.extractingPath("$.description").isEqualTo("Specialty Coffee");
 
 		Transaction reloaded = transactionRepository.findById(imported.getId()).orElseThrow();
+		assertThat(reloaded.getAccount().getId()).isEqualTo(primaryAccount.getId());
 		assertThat(reloaded.getExternalId()).isEqualTo(originalExternalId);
 		assertThat(reloaded.getFingerprint()).isEqualTo(originalFingerprint);
 		assertThat(reloaded.getDescription()).isEqualTo("Specialty Coffee");
 		assertThat(reloaded.getAmount()).isEqualTo(new BigDecimal("18.00"));
+	}
+
+	@Test
+	void rejectsAccountChangeOnImportedTransactionUpdate() {
+		String originalExternalId = "nu-ext-67890";
+		String originalFingerprint = "b".repeat(64);
+		Transaction imported = saveTransaction(
+				primaryAccount, null, LocalDate.of(2026, 12, 8),
+				"Imported Lunch", "30.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW,
+				originalExternalId, originalFingerprint
+		);
+
+		var errorBody = assertThat(mockMvc.put()
+				.uri("/api/transactions/{id}", imported.getId())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "accountId": %d,
+						  "transactionDate": "2026-12-08",
+						  "description": "Imported Lunch",
+						  "amount": 30.00,
+						  "type": "EXPENSE",
+						  "direction": "OUTFLOW"
+						}
+						""".formatted(secondaryAccount.getId())))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+
+		errorBody.extractingPath("$.title").isEqualTo("Bad Request");
+		errorBody.extractingPath("$.detail").isEqualTo("Cannot change account of an imported transaction");
+
+		Transaction reloaded = transactionRepository.findById(imported.getId()).orElseThrow();
+		assertThat(reloaded.getAccount().getId()).isEqualTo(primaryAccount.getId());
+		assertThat(reloaded.getExternalId()).isEqualTo(originalExternalId);
+		assertThat(reloaded.getFingerprint()).isEqualTo(originalFingerprint);
 	}
 
 	private void assertInvalidTypeDirectionPost(String type, String direction) {

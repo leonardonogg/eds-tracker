@@ -8,12 +8,15 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -89,6 +92,91 @@ class GlobalExceptionHandlerTest {
 		body.extractingPath("$.errors.amount").isEqualTo("must be positive");
 	}
 
+	@Test
+	void methodArgumentTypeMismatchReturns400ProblemDetailWithSafeMessage() {
+		var body = assertThat(mockMvc.get().uri("/test/type-mismatch/not-a-number"))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+
+		body.extractingPath("$.status").isEqualTo(400);
+		body.extractingPath("$.title").isEqualTo("Bad Request");
+		body.extractingPath("$.detail").isEqualTo("Invalid value for parameter 'id'");
+		body.extractingPath("$.detail").asString()
+				.doesNotContain("java.lang.Long")
+				.doesNotContain("NumberFormatException");
+	}
+
+	@Test
+	void unreadableHttpMessageReturns400ProblemDetailWithSafeMessage() {
+		var malformedJsonBody = assertThat(mockMvc.post()
+				.uri("/test/validate")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{not-json"))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+
+		malformedJsonBody.extractingPath("$.status").isEqualTo(400);
+		malformedJsonBody.extractingPath("$.title").isEqualTo("Bad Request");
+		malformedJsonBody.extractingPath("$.detail").isEqualTo("Malformed request body or invalid field value");
+
+		var invalidFieldTypeBody = assertThat(mockMvc.post()
+				.uri("/test/validate")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"name": "Valid", "amount": "not-a-number"}
+						"""))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+
+		invalidFieldTypeBody.extractingPath("$.status").isEqualTo(400);
+		invalidFieldTypeBody.extractingPath("$.title").isEqualTo("Bad Request");
+		invalidFieldTypeBody.extractingPath("$.detail").isEqualTo("Malformed request body or invalid field value");
+	}
+
+	@Test
+	void dataIntegrityViolationReturns409ProblemDetailWithoutLeakingDbDetails() {
+		var body = assertThat(mockMvc.get().uri("/test/data-integrity"))
+				.hasStatus(409)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+
+		body.extractingPath("$.status").isEqualTo(409);
+		body.extractingPath("$.title").isEqualTo("Conflict");
+		body.extractingPath("$.detail").isEqualTo("Operation conflicts with existing data");
+		body.extractingPath("$.detail").asString()
+				.doesNotContain("uq_accounts_name_lower")
+				.doesNotContain("duplicate key");
+	}
+
+	@Test
+	void missingRequestParameterReturns400ProblemDetailWithSafeMessage() {
+		var body = assertThat(mockMvc.get().uri("/test/required-param"))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+
+		body.extractingPath("$.status").isEqualTo(400);
+		body.extractingPath("$.title").isEqualTo("Bad Request");
+		body.extractingPath("$.detail").isEqualTo("Missing required parameter 'filter'");
+	}
+
+	@Test
+	void methodNotSupportedReturns405ProblemDetailWithAllowHeader() {
+		var result = mockMvc.post().uri("/test/required-param").exchange();
+		var body = assertThat(result)
+				.hasStatus(405)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+
+		assertThat(result.getResponse().getHeader("Allow")).contains("GET");
+		body.extractingPath("$.status").isEqualTo(405);
+		body.extractingPath("$.title").isEqualTo("Method Not Allowed");
+		body.extractingPath("$.detail").isEqualTo("HTTP method 'POST' is not supported for this endpoint");
+	}
+
 	private record SampleRequest(
 			@NotBlank(message = "must not be blank")
 			@Size(min = 3, message = "must be at least 3 characters")
@@ -117,6 +205,21 @@ class GlobalExceptionHandlerTest {
 
 		@PostMapping("/test/validate")
 		void validate(@Valid @RequestBody SampleRequest request) {
+		}
+
+		@GetMapping("/test/type-mismatch/{id}")
+		void typeMismatch(@PathVariable Long id) {
+		}
+
+		@GetMapping("/test/data-integrity")
+		void dataIntegrity() {
+			throw new DataIntegrityViolationException(
+					"ERROR: duplicate key value violates unique constraint \"uq_accounts_name_lower\""
+			);
+		}
+
+		@GetMapping("/test/required-param")
+		void requiredParam(@RequestParam String filter) {
 		}
 
 	}
