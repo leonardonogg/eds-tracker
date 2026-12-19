@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -150,6 +151,32 @@ class GlobalExceptionHandlerTest {
 				.doesNotContain("duplicate key");
 	}
 
+	@Test
+	void missingRequestParameterReturns400ProblemDetailWithSafeMessage() {
+		var body = assertThat(mockMvc.get().uri("/test/required-param"))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+
+		body.extractingPath("$.status").isEqualTo(400);
+		body.extractingPath("$.title").isEqualTo("Bad Request");
+		body.extractingPath("$.detail").isEqualTo("Missing required parameter 'filter'");
+	}
+
+	@Test
+	void methodNotSupportedReturns405ProblemDetailWithAllowHeader() {
+		var result = mockMvc.post().uri("/test/required-param").exchange();
+		var body = assertThat(result)
+				.hasStatus(405)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+
+		assertThat(result.getResponse().getHeader("Allow")).contains("GET");
+		body.extractingPath("$.status").isEqualTo(405);
+		body.extractingPath("$.title").isEqualTo("Method Not Allowed");
+		body.extractingPath("$.detail").isEqualTo("HTTP method 'POST' is not supported for this endpoint");
+	}
+
 	private record SampleRequest(
 			@NotBlank(message = "must not be blank")
 			@Size(min = 3, message = "must be at least 3 characters")
@@ -189,6 +216,10 @@ class GlobalExceptionHandlerTest {
 			throw new DataIntegrityViolationException(
 					"ERROR: duplicate key value violates unique constraint \"uq_accounts_name_lower\""
 			);
+		}
+
+		@GetMapping("/test/required-param")
+		void requiredParam(@RequestParam String filter) {
 		}
 
 	}

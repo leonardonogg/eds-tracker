@@ -615,6 +615,27 @@ class TransactionControllerIntegrationTest {
 	}
 
 	@Test
+	void returnsProblemDetailForUnknownEndpointAndUnsupportedMethod() {
+		var notFoundBody = assertThat(mockMvc.get().uri("/api/nonexistent-endpoint"))
+				.hasStatus(404)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+		notFoundBody.extractingPath("$.status").isEqualTo(404);
+		notFoundBody.extractingPath("$.title").isEqualTo("Resource Not Found");
+		notFoundBody.extractingPath("$.detail").isEqualTo("The requested endpoint does not exist");
+
+		var methodNotAllowedResult = mockMvc.delete().uri("/api/transactions").exchange();
+		var methodNotAllowedBody = assertThat(methodNotAllowedResult)
+				.hasStatus(405)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+		assertThat(methodNotAllowedResult.getResponse().getHeader("Allow")).isNotBlank();
+		methodNotAllowedBody.extractingPath("$.status").isEqualTo(405);
+		methodNotAllowedBody.extractingPath("$.title").isEqualTo("Method Not Allowed");
+		methodNotAllowedBody.extractingPath("$.detail").isEqualTo("HTTP method 'DELETE' is not supported for this endpoint");
+	}
+
+	@Test
 	void preservesExternalIdAndFingerprintOnUpdate() {
 		String originalExternalId = "nu-ext-12345";
 		String originalFingerprint = "a".repeat(64);
