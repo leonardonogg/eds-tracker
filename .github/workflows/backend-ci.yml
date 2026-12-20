@@ -33,3 +33,11 @@ jobs:
         env:
           MVNW_REPOURL: https://maven-central.storage-download.googleapis.com/maven2
         run: ./mvnw -B test
+
+      - name: Build backend Docker image
+        working-directory: .
+        run: >-
+          docker build
+          --build-arg MVNW_REPOURL=https://maven-central.storage-download.googleapis.com/maven2
+          -t eds-tracker-backend:ci
+          ./backend
