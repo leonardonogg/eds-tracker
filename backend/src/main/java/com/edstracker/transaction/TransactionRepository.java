@@ -1,5 +1,7 @@
 package com.edstracker.transaction;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.Optional;
 import java.util.Set;
@@ -34,6 +36,53 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long>,
 	Set<String> findExistingFingerprints(
 			@Param("accountId") Long accountId,
 			@Param("fingerprints") Collection<String> fingerprints
+	);
+
+	@Query("""
+			SELECT SUM(
+				CASE WHEN t.direction = com.edstracker.transaction.TransactionDirection.INFLOW
+					THEN t.amount
+					ELSE -t.amount
+				END
+			)
+			FROM Transaction t
+			WHERE t.account.id = :accountId
+			""")
+	@Nullable
+	BigDecimal sumSignedAmountByAccountId(@Param("accountId") Long accountId);
+
+	@Query("""
+			SELECT SUM(
+				CASE WHEN t.direction = com.edstracker.transaction.TransactionDirection.INFLOW
+					THEN t.amount
+					ELSE -t.amount
+				END
+			)
+			FROM Transaction t
+			WHERE t.account.id = :accountId
+			  AND t.transactionDate <= :asOfDate
+			""")
+	@Nullable
+	BigDecimal sumSignedAmountByAccountIdOnOrBefore(
+			@Param("accountId") Long accountId,
+			@Param("asOfDate") LocalDate asOfDate
+	);
+
+	@Query("""
+			SELECT SUM(
+				CASE WHEN t.direction = com.edstracker.transaction.TransactionDirection.INFLOW
+					THEN t.amount
+					ELSE -t.amount
+				END
+			)
+			FROM Transaction t
+			WHERE t.account.id = :accountId
+			  AND t.transactionDate > :asOfDate
+			""")
+	@Nullable
+	BigDecimal sumSignedAmountByAccountIdAfter(
+			@Param("accountId") Long accountId,
+			@Param("asOfDate") LocalDate asOfDate
 	);
 
 }
