@@ -27,6 +27,7 @@ EDs Tracker stores personal finance accounts, categories, transactions, and poin
 
 4. **Case-insensitive uniqueness via functional indexes:**
    - `accounts` and `categories` enforce `UNIQUE (LOWER(name))` via `uq_accounts_name_lower` and `uq_categories_name_lower` so duplicates differing only by case cannot slip through even under concurrent requests.
+   - *Update (2026-12-20):* `accounts` uniqueness was superseded by [ADR 0002](./0002-account-composite-uniqueness.md) (`uq_accounts_institution_name_type_lower` on `(LOWER(institution), LOWER(name), type)`). `categories` remains globally unique on `LOWER(name)`.
 
 ## Consequences
 

@@ -81,6 +81,8 @@ class TransactionControllerIntegrationTest {
 		createBody.extractingPath("$.id").isEqualTo(created.getId().intValue());
 		createBody.extractingPath("$.accountId").isEqualTo(primaryAccount.getId().intValue());
 		createBody.extractingPath("$.accountName").isEqualTo("Nubank Checking");
+		createBody.extractingPath("$.accountInstitution").isEqualTo("Nubank");
+		createBody.extractingPath("$.accountType").isEqualTo("CHECKING");
 		createBody.extractingPath("$.categoryId").isEqualTo(groceriesCategory.getId().intValue());
 		createBody.extractingPath("$.categoryName").isEqualTo("Groceries");
 		createBody.extractingPath("$.transactionDate").isEqualTo("2026-12-10");
@@ -122,9 +124,23 @@ class TransactionControllerIntegrationTest {
 				.bodyJson();
 		getBody.extractingPath("$.id").isEqualTo(created.getId().intValue());
 		getBody.extractingPath("$.accountName").isEqualTo("Nubank Checking");
+		getBody.extractingPath("$.accountInstitution").isEqualTo("Nubank");
+		getBody.extractingPath("$.accountType").isEqualTo("CHECKING");
 		getBody.extractingPath("$.categoryName").isEqualTo("Groceries");
 
-		// PUT /{id} changing account and clearing category
+		// GET list response includes accountInstitution and accountType
+		var listBody = assertThat(mockMvc.get().uri("/api/transactions"))
+				.hasStatusOk()
+				.bodyJson();
+		listBody.extractingPath("$.content[*].accountInstitution")
+				.asArray()
+				.containsExactly("Nubank", "Nubank");
+		listBody.extractingPath("$.content[*].accountType")
+				.asArray()
+				.containsExactly("CHECKING", "CHECKING");
+
+		// PUT /{id} changing account (different institution and type) and clearing category
+		Account creditCardAccount = accountRepository.save(new Account("Main", "Mercado Pago", AccountType.CREDIT_CARD));
 		var updateBody = assertThat(mockMvc.put()
 				.uri("/api/transactions/{id}", created.getId())
 				.contentType(MediaType.APPLICATION_JSON)
@@ -138,13 +154,15 @@ class TransactionControllerIntegrationTest {
 						  "type": "INCOME",
 						  "direction": "INFLOW"
 						}
-						""".formatted(secondaryAccount.getId())))
+						""".formatted(creditCardAccount.getId())))
 				.hasStatusOk()
 				.bodyJson();
 
 		updateBody.extractingPath("$.id").isEqualTo(created.getId().intValue());
-		updateBody.extractingPath("$.accountId").isEqualTo(secondaryAccount.getId().intValue());
-		updateBody.extractingPath("$.accountName").isEqualTo("Mercado Pago");
+		updateBody.extractingPath("$.accountId").isEqualTo(creditCardAccount.getId().intValue());
+		updateBody.extractingPath("$.accountName").isEqualTo("Main");
+		updateBody.extractingPath("$.accountInstitution").isEqualTo("Mercado Pago");
+		updateBody.extractingPath("$.accountType").isEqualTo("CREDIT_CARD");
 		updateBody.extractingPath("$.categoryId").isNull();
 		updateBody.extractingPath("$.categoryName").isNull();
 		updateBody.extractingPath("$.transactionDate").isEqualTo("2026-12-12");
@@ -168,7 +186,7 @@ class TransactionControllerIntegrationTest {
 						  "type": "INCOME",
 						  "direction": "INFLOW"
 						}
-						""".formatted(secondaryAccount.getId(), salaryCategory.getId())))
+						""".formatted(creditCardAccount.getId(), salaryCategory.getId())))
 				.hasStatusOk()
 				.bodyJson();
 		recategorizeBody.extractingPath("$.categoryId").isEqualTo(salaryCategory.getId().intValue());
