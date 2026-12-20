@@ -14,7 +14,7 @@ FROM eclipse-temurin:25-jre-alpine
 WORKDIR /app
 
 RUN addgroup -S app && adduser -S -G app app
-COPY --from=builder --chown=app:app /workspace/target/eds-tracker-backend-*.jar app.jar
+COPY --from=builder /workspace/target/eds-tracker-backend-*.jar app.jar
 
 USER app
 EXPOSE 8080
