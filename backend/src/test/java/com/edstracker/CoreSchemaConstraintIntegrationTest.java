@@ -187,13 +187,22 @@ class CoreSchemaConstraintIntegrationTest {
 	}
 
 	@Test
-	void enforcesCaseInsensitiveUniqueAccountAndCategoryNames() {
-		accountRepository.save(new Account("Nubank", "Nubank", AccountType.CHECKING));
+	void enforcesCaseInsensitiveCompositeAccountUniquenessAndUniqueCategoryNames() {
+		accountRepository.save(new Account("Main", "Nubank", AccountType.CHECKING));
 		assertThatThrownBy(() -> accountRepository.saveAndFlush(
-				new Account("nubank", "Nubank", AccountType.SAVINGS)
+				new Account("main", "nubank", AccountType.CHECKING)
 		))
 				.isInstanceOf(DataIntegrityViolationException.class)
-				.hasStackTraceContaining("uq_accounts_name_lower");
+				.hasStackTraceContaining("uq_accounts_institution_name_type_lower");
+
+		Account sameNameDifferentType = accountRepository.saveAndFlush(
+				new Account("Main", "Nubank", AccountType.CREDIT_CARD)
+		);
+		Account sameNameDifferentInstitution = accountRepository.saveAndFlush(
+				new Account("Main", "Mercado Pago", AccountType.CHECKING)
+		);
+		assertThat(sameNameDifferentType.getId()).isNotNull();
+		assertThat(sameNameDifferentInstitution.getId()).isNotNull();
 
 		categoryRepository.save(new Category("Food"));
 		assertThatThrownBy(() -> categoryRepository.saveAndFlush(

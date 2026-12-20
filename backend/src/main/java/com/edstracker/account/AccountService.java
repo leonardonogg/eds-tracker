@@ -17,6 +17,8 @@ public class AccountService {
 
 	private static final Sort DEFAULT_SORT = Sort.by(
 			Sort.Order.asc("name").ignoreCase(),
+			Sort.Order.asc("institution").ignoreCase(),
+			Sort.Order.asc("type"),
 			Sort.Order.asc("id")
 	);
 
@@ -54,8 +56,12 @@ public class AccountService {
 
 	@Transactional
 	public AccountResponse create(AccountRequest request) {
-		if (accountRepository.existsByNameIgnoreCase(request.name())) {
-			throw new ConflictException("Account name '" + request.name() + "' already exists");
+		if (accountRepository.existsByInstitutionIgnoreCaseAndNameIgnoreCaseAndType(
+				request.institution(),
+				request.name(),
+				request.type()
+		)) {
+			throw duplicateAccountConflict(request);
 		}
 
 		Account account = new Account(request.name(), request.institution(), request.type());
@@ -66,8 +72,13 @@ public class AccountService {
 	public AccountResponse update(Long id, AccountRequest request) {
 		Account account = findAccountOrThrow(id);
 
-		if (accountRepository.existsByNameIgnoreCaseAndIdNot(request.name(), id)) {
-			throw new ConflictException("Account name '" + request.name() + "' already exists");
+		if (accountRepository.existsByInstitutionIgnoreCaseAndNameIgnoreCaseAndTypeAndIdNot(
+				request.institution(),
+				request.name(),
+				request.type(),
+				id
+		)) {
+			throw duplicateAccountConflict(request);
 		}
 
 		account.setName(request.name());
@@ -83,6 +94,15 @@ public class AccountService {
 			throw new ConflictException("Cannot delete account " + id + " because it has existing transactions");
 		}
 		accountRepository.delete(account);
+	}
+
+	private ConflictException duplicateAccountConflict(AccountRequest request) {
+		return new ConflictException(
+				"Account '" + request.name()
+						+ "' for institution '" + request.institution()
+						+ "' with type " + request.type()
+						+ " already exists"
+		);
 	}
 
 	private Account findAccountOrThrow(Long id) {

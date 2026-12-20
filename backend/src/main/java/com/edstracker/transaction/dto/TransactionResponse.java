@@ -4,6 +4,8 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 
+import com.edstracker.account.Account;
+import com.edstracker.account.AccountType;
 import com.edstracker.category.Category;
 import com.edstracker.transaction.Transaction;
 import com.edstracker.transaction.TransactionDirection;
@@ -13,6 +15,8 @@ public record TransactionResponse(
 		Long id,
 		Long accountId,
 		String accountName,
+		String accountInstitution,
+		AccountType accountType,
 		Long categoryId,
 		String categoryName,
 		LocalDate transactionDate,
@@ -26,11 +30,14 @@ public record TransactionResponse(
 ) {
 
 	public static TransactionResponse from(Transaction transaction) {
+		Account account = transaction.getAccount();
 		Category category = transaction.getCategory();
 		return new TransactionResponse(
 				transaction.getId(),
-				transaction.getAccount().getId(),
-				transaction.getAccount().getName(),
+				account.getId(),
+				account.getName(),
+				account.getInstitution(),
+				account.getType(),
 				category != null ? category.getId() : null,
 				category != null ? category.getName() : null,
 				transaction.getTransactionDate(),

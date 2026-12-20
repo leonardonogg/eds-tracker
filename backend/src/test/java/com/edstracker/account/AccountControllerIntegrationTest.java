@@ -104,7 +104,7 @@ class AccountControllerIntegrationTest {
 	}
 
 	@Test
-	void listsAccountsSortedByNameIgnoreCaseAndSupportsFilters() {
+	void listsAccountsSortedDeterministicallyAndSupportsFilters() {
 		accountRepository.save(new Account("zeta card", "Nubank", AccountType.CREDIT_CARD));
 		accountRepository.save(new Account("Alpha Checking", "Nubank", AccountType.CHECKING));
 		accountRepository.save(new Account("beta checking", "Mercado Pago", AccountType.CHECKING));
@@ -152,6 +152,25 @@ class AccountControllerIntegrationTest {
 		combinedBody.extractingPath("$[*].name")
 				.asArray()
 				.containsExactly("zeta card");
+
+		// Tie-breaker sort when names match ignoring case: institution (ignore case), type, id
+		accountRepository.deleteAll();
+		Account nubankSavings = accountRepository.save(new Account("Main", "Nubank", AccountType.SAVINGS));
+		Account mercadoChecking = accountRepository.save(new Account("main", "mercado pago", AccountType.CHECKING));
+		Account nubankCredit = accountRepository.save(new Account("MAIN", "nubank", AccountType.CREDIT_CARD));
+		Account nubankChecking = accountRepository.save(new Account("Main", "Nubank", AccountType.CHECKING));
+
+		var tieSorted = assertThat(mockMvc.get().uri("/api/accounts"))
+				.hasStatusOk()
+				.bodyJson();
+		tieSorted.extractingPath("$[*].id")
+				.asArray()
+				.containsExactly(
+						mercadoChecking.getId().intValue(),
+						nubankChecking.getId().intValue(),
+						nubankCredit.getId().intValue(),
+						nubankSavings.getId().intValue()
+				);
 	}
 
 	@Test
@@ -241,18 +260,63 @@ class AccountControllerIntegrationTest {
 	}
 
 	@Test
-	void returns409ProblemDetailOnCaseInsensitiveDuplicateName() {
-		Account first = accountRepository.save(new Account("Nubank Main", "Nubank", AccountType.CHECKING));
-		Account second = accountRepository.save(new Account("Mercado Pago", "Mercado Pago", AccountType.CHECKING));
+	void allowsSameNameAcrossTypeOrInstitutionAndReturns409OnCompositeDuplicate() {
+		var nubankChecking = assertThat(mockMvc.post()
+				.uri("/api/accounts")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "name": "Main",
+						  "institution": "Nubank",
+						  "type": "CHECKING"
+						}
+						"""))
+				.hasStatus(201)
+				.bodyJson();
+		nubankChecking.extractingPath("$.name").isEqualTo("Main");
 
+		assertThat(mockMvc.post()
+				.uri("/api/accounts")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "name": "Main",
+						  "institution": "Nubank",
+						  "type": "CREDIT_CARD"
+						}
+						"""))
+				.hasStatus(201);
+
+		assertThat(mockMvc.post()
+				.uri("/api/accounts")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "name": "Main",
+						  "institution": "Mercado Pago",
+						  "type": "CHECKING"
+						}
+						"""))
+				.hasStatus(201);
+
+		Account mercadoAccount = accountRepository.findAll().stream()
+				.filter(account -> account.getInstitution().equals("Mercado Pago"))
+				.findFirst()
+				.orElseThrow();
+		Account nubankCheckingAccount = accountRepository.findAll().stream()
+				.filter(account -> account.getInstitution().equals("Nubank") && account.getType() == AccountType.CHECKING)
+				.findFirst()
+				.orElseThrow();
+
+		// Duplicate (institution, name, type) ignoring case and whitespace -> 409 on POST
 		var createConflict = assertThat(mockMvc.post()
 				.uri("/api/accounts")
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{
-						  "name": "  nubank main  ",
-						  "institution": "Nubank",
-						  "type": "SAVINGS"
+						  "name": "  main  ",
+						  "institution": "  NUBANK  ",
+						  "type": "CHECKING"
 						}
 						"""))
 				.hasStatus(409)
@@ -261,13 +325,32 @@ class AccountControllerIntegrationTest {
 		createConflict.extractingPath("$.status").isEqualTo(409);
 		createConflict.extractingPath("$.title").isEqualTo("Conflict");
 
-		var updateConflict = assertThat(mockMvc.put()
-				.uri("/api/accounts/{id}", second.getId())
+		// Updating an account to reuse another account's name with a different type -> 200
+		Account other = accountRepository.save(new Account("Reserve", "Mercado Pago", AccountType.SAVINGS));
+		var updateAllowed = assertThat(mockMvc.put()
+				.uri("/api/accounts/{id}", other.getId())
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{
-						  "name": "  NUBANK MAIN ",
+						  "name": "Main",
 						  "institution": "Mercado Pago",
+						  "type": "SAVINGS"
+						}
+						"""))
+				.hasStatusOk()
+				.bodyJson();
+		updateAllowed.extractingPath("$.name").isEqualTo("Main");
+		updateAllowed.extractingPath("$.institution").isEqualTo("Mercado Pago");
+		updateAllowed.extractingPath("$.type").isEqualTo("SAVINGS");
+
+		// Updating an account to duplicate another account's (institution, name, type) -> 409
+		var updateConflict = assertThat(mockMvc.put()
+				.uri("/api/accounts/{id}", mercadoAccount.getId())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "name": "  MAIN ",
+						  "institution": "  nubank  ",
 						  "type": "CHECKING"
 						}
 						"""))
@@ -277,9 +360,22 @@ class AccountControllerIntegrationTest {
 		updateConflict.extractingPath("$.status").isEqualTo(409);
 		updateConflict.extractingPath("$.title").isEqualTo("Conflict");
 
-		assertThat(accountRepository.findById(first.getId())).isPresent();
-		assertThat(accountRepository.findById(second.getId())).get()
-				.extracting(Account::getName).isEqualTo("Mercado Pago");
+		// Same-account casing update remains allowed -> 200
+		assertThat(mockMvc.put()
+				.uri("/api/accounts/{id}", nubankCheckingAccount.getId())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "name": "main",
+						  "institution": "nubank",
+						  "type": "CHECKING"
+						}
+						"""))
+				.hasStatusOk();
+
+		assertThat(accountRepository.findById(mercadoAccount.getId())).get()
+				.extracting(Account::getInstitution, Account::getName, Account::getType)
+				.containsExactly("Mercado Pago", "Main", AccountType.CHECKING);
 	}
 
 	@Test
