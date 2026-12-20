@@ -30,7 +30,9 @@ class MercadoPagoCheckingCsvParserTest {
 	@Test
 	void supportsOnlyMercadoPagoCheckingFormat() throws IOException {
 		byte[] mercadoPago = loadFixture("fixtures/mercado-pago-checking-sample.csv");
-		byte[] withBomAndCrlf = ("\uFEFF" + new String(mercadoPago, StandardCharsets.UTF_8).replace("\n", "\r\n"))
+		byte[] withBomAndCrlf = ("\uFEFF" + new String(mercadoPago, StandardCharsets.UTF_8)
+				.replace("\r\n", "\n")
+				.replace("\n", "\r\n"))
 				.getBytes(StandardCharsets.UTF_8);
 		byte[] checking = loadFixture("fixtures/nubank-checking-sample.csv");
 		byte[] creditCard = loadFixture("fixtures/nubank-credit-card-sample.csv");

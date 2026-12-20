@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 import com.edstracker.account.dto.AccountBalanceResponse;
@@ -72,22 +73,22 @@ public class AccountBalanceService {
 		Optional<AccountBalanceSnapshot> latestOpt = snapshotRepository.findLatestByAccountId(accountId);
 
 		if (latestOpt.isEmpty()) {
-			BigDecimal estimatedCurrentBalance = normalizeMonetary(
+			BigDecimal estimatedCurrentBalance = zeroIfNull(
 					transactionRepository.sumSignedAmountByAccountId(accountId)
 			);
 			return new AccountBalanceResponse(accountId, null, null, null, null, estimatedCurrentBalance);
 		}
 
 		AccountBalanceSnapshot latest = latestOpt.get();
-		BigDecimal snapshotBalance = normalizeMonetary(latest.getBalance());
-		BigDecimal trackedUpTo = normalizeMonetary(
+		BigDecimal snapshotBalance = scaleMonetary(latest.getBalance());
+		BigDecimal trackedUpTo = zeroIfNull(
 				transactionRepository.sumSignedAmountByAccountIdOnOrBefore(accountId, latest.getAsOfDate())
 		);
-		BigDecimal untrackedDifference = normalizeMonetary(snapshotBalance.subtract(trackedUpTo));
-		BigDecimal trackedAfter = normalizeMonetary(
+		BigDecimal untrackedDifference = scaleMonetary(snapshotBalance.subtract(trackedUpTo));
+		BigDecimal trackedAfter = zeroIfNull(
 				transactionRepository.sumSignedAmountByAccountIdAfter(accountId, latest.getAsOfDate())
 		);
-		BigDecimal estimatedCurrentBalance = normalizeMonetary(snapshotBalance.add(trackedAfter));
+		BigDecimal estimatedCurrentBalance = scaleMonetary(snapshotBalance.add(trackedAfter));
 
 		return new AccountBalanceResponse(
 				accountId,
@@ -105,8 +106,11 @@ public class AccountBalanceService {
 			LocalDate asOfDate,
 			BalanceSnapshotSource source
 	) {
+		Objects.requireNonNull(balance, "balance must not be null");
+		Objects.requireNonNull(asOfDate, "asOfDate must not be null");
+		Objects.requireNonNull(source, "source must not be null");
 		Account account = findAccountOrThrow(accountId);
-		BigDecimal normalizedBalance = normalizeMonetary(balance);
+		BigDecimal normalizedBalance = scaleMonetary(balance);
 
 		Optional<AccountBalanceSnapshot> existingOpt = snapshotRepository
 				.findByAccountIdAndAsOfDateAndSource(accountId, asOfDate, source);
@@ -124,8 +128,15 @@ public class AccountBalanceService {
 		return new SnapshotUpsertResult(BalanceSnapshotResponse.from(created), true);
 	}
 
-	private BigDecimal normalizeMonetary(@Nullable BigDecimal value) {
-		if (value == null || value.signum() == 0) {
+	private BigDecimal zeroIfNull(@Nullable BigDecimal value) {
+		if (value == null) {
+			return ZERO;
+		}
+		return scaleMonetary(value);
+	}
+
+	private BigDecimal scaleMonetary(BigDecimal value) {
+		if (value.signum() == 0) {
 			return ZERO;
 		}
 		return value.setScale(2, RoundingMode.UNNECESSARY);

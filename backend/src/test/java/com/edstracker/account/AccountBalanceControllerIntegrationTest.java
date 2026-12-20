@@ -18,6 +18,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest
@@ -439,6 +440,29 @@ class AccountBalanceControllerIntegrationTest {
 		assertThat(mockMvc.get().uri("/api/accounts/{id}/balance", 99999L))
 				.hasStatus(404)
 				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
+	}
+
+	@Test
+	void upsertSnapshotRejectsNullArguments() {
+		LocalDate date = LocalDate.of(2026, 12, 10);
+
+		assertThatThrownBy(() -> accountBalanceService.upsertSnapshot(
+				primaryAccount.getId(), null, date, BalanceSnapshotSource.STATEMENT
+		))
+				.isInstanceOf(NullPointerException.class)
+				.hasMessageContaining("balance");
+
+		assertThatThrownBy(() -> accountBalanceService.upsertSnapshot(
+				primaryAccount.getId(), new BigDecimal("100.00"), null, BalanceSnapshotSource.STATEMENT
+		))
+				.isInstanceOf(NullPointerException.class)
+				.hasMessageContaining("asOfDate");
+
+		assertThatThrownBy(() -> accountBalanceService.upsertSnapshot(
+				primaryAccount.getId(), new BigDecimal("100.00"), date, null
+		))
+				.isInstanceOf(NullPointerException.class)
+				.hasMessageContaining("source");
 	}
 
 	private AccountBalanceSnapshot saveSnapshot(

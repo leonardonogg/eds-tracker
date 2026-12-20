@@ -4,6 +4,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
+import com.edstracker.importer.parser.StatementParseException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -20,6 +21,9 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @RestControllerAdvice
@@ -34,6 +38,11 @@ public class GlobalExceptionHandler {
 
 	@ExceptionHandler(BadRequestException.class)
 	public ProblemDetail handleBadRequest(BadRequestException ex) {
+		return createProblemDetail(HttpStatus.BAD_REQUEST, "Bad Request", ex.getMessage());
+	}
+
+	@ExceptionHandler(StatementParseException.class)
+	public ProblemDetail handleStatementParse(StatementParseException ex) {
 		return createProblemDetail(HttpStatus.BAD_REQUEST, "Bad Request", ex.getMessage());
 	}
 
@@ -93,6 +102,33 @@ public class GlobalExceptionHandler {
 				? "Missing required parameter '" + name + "'"
 				: "Missing required request parameter";
 		return createProblemDetail(HttpStatus.BAD_REQUEST, "Bad Request", detail);
+	}
+
+	@ExceptionHandler(MissingServletRequestPartException.class)
+	public ProblemDetail handleMissingRequestPart(MissingServletRequestPartException ex) {
+		String name = ex.getRequestPartName();
+		String detail = (name != null && !name.isBlank())
+				? "Missing required part '" + name + "'"
+				: "Missing required request part";
+		return createProblemDetail(HttpStatus.BAD_REQUEST, "Bad Request", detail);
+	}
+
+	@ExceptionHandler(MaxUploadSizeExceededException.class)
+	public ProblemDetail handleMaxUploadSizeExceeded(MaxUploadSizeExceededException ex) {
+		return createProblemDetail(
+				HttpStatus.CONTENT_TOO_LARGE,
+				"Content Too Large",
+				"Uploaded file exceeds the maximum allowed size"
+		);
+	}
+
+	@ExceptionHandler(MultipartException.class)
+	public ProblemDetail handleMultipartException(MultipartException ex) {
+		return createProblemDetail(
+				HttpStatus.BAD_REQUEST,
+				"Bad Request",
+				"Invalid or malformed multipart request"
+		);
 	}
 
 	@ExceptionHandler(HttpRequestMethodNotSupportedException.class)

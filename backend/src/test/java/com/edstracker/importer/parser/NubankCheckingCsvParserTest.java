@@ -29,7 +29,9 @@ class NubankCheckingCsvParserTest {
 	@Test
 	void supportsOnlyNubankCheckingHeader() throws IOException {
 		byte[] checking = loadFixture("fixtures/nubank-checking-sample.csv");
-		byte[] checkingWithBomAndCrlf = ("\uFEFF" + new String(checking, StandardCharsets.UTF_8).replace("\n", "\r\n"))
+		byte[] checkingWithBomAndCrlf = ("\uFEFF" + new String(checking, StandardCharsets.UTF_8)
+				.replace("\r\n", "\n")
+				.replace("\n", "\r\n"))
 				.getBytes(StandardCharsets.UTF_8);
 		byte[] creditCard = loadFixture("fixtures/nubank-credit-card-sample.csv");
 		byte[] mercadoPago = loadFixture("fixtures/mercado-pago-checking-sample.csv");
