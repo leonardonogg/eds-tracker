@@ -21,6 +21,8 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
@@ -109,6 +111,24 @@ public class GlobalExceptionHandler {
 				? "Missing required part '" + name + "'"
 				: "Missing required request part";
 		return createProblemDetail(HttpStatus.BAD_REQUEST, "Bad Request", detail);
+	}
+
+	@ExceptionHandler(MaxUploadSizeExceededException.class)
+	public ProblemDetail handleMaxUploadSizeExceeded(MaxUploadSizeExceededException ex) {
+		return createProblemDetail(
+				HttpStatus.CONTENT_TOO_LARGE,
+				"Content Too Large",
+				"Uploaded file exceeds the maximum allowed size"
+		);
+	}
+
+	@ExceptionHandler(MultipartException.class)
+	public ProblemDetail handleMultipartException(MultipartException ex) {
+		return createProblemDetail(
+				HttpStatus.BAD_REQUEST,
+				"Bad Request",
+				"Invalid or malformed multipart request"
+		);
 	}
 
 	@ExceptionHandler(HttpRequestMethodNotSupportedException.class)

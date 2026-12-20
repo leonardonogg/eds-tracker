@@ -20,6 +20,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.multipart.MultipartFile;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -206,6 +208,32 @@ class GlobalExceptionHandlerTest {
 		body.extractingPath("$.detail").isEqualTo("Missing required part 'file'");
 	}
 
+	@Test
+	void maxUploadSizeExceededReturns413ProblemDetail() {
+		var body = assertThat(mockMvc.get().uri("/test/max-upload-size"))
+				.hasStatus(413)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+
+		body.extractingPath("$.status").isEqualTo(413);
+		body.extractingPath("$.title").isEqualTo("Content Too Large");
+		body.extractingPath("$.detail").isEqualTo("Uploaded file exceeds the maximum allowed size");
+	}
+
+	@Test
+	void multipartExceptionReturns400ProblemDetailWithSafeMessage() {
+		var body = assertThat(mockMvc.get().uri("/test/multipart-error"))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+
+		body.extractingPath("$.status").isEqualTo(400);
+		body.extractingPath("$.title").isEqualTo("Bad Request");
+		body.extractingPath("$.detail").isEqualTo("Invalid or malformed multipart request");
+		body.extractingPath("$.detail").asString()
+				.doesNotContain("Current request is not a multipart request");
+	}
+
 	private record SampleRequest(
 			@NotBlank(message = "must not be blank")
 			@Size(min = 3, message = "must be at least 3 characters")
@@ -258,6 +286,16 @@ class GlobalExceptionHandlerTest {
 
 		@PostMapping(path = "/test/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
 		void upload(@RequestPart("file") MultipartFile file) {
+		}
+
+		@GetMapping("/test/max-upload-size")
+		void maxUploadSize() {
+			throw new MaxUploadSizeExceededException(1_048_576L);
+		}
+
+		@GetMapping("/test/multipart-error")
+		void multipartError() {
+			throw new MultipartException("Current request is not a multipart request");
 		}
 
 	}
