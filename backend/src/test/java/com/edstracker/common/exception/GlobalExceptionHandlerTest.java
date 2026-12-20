@@ -2,6 +2,7 @@ package com.edstracker.common.exception;
 
 import java.math.BigDecimal;
 
+import com.edstracker.importer.parser.StatementParseException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Positive;
@@ -17,7 +18,9 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -177,6 +180,32 @@ class GlobalExceptionHandlerTest {
 		body.extractingPath("$.detail").isEqualTo("HTTP method 'POST' is not supported for this endpoint");
 	}
 
+	@Test
+	void statementParseExceptionReturns400ProblemDetail() {
+		var body = assertThat(mockMvc.get().uri("/test/statement-parse-error"))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+
+		body.extractingPath("$.status").isEqualTo(400);
+		body.extractingPath("$.title").isEqualTo("Bad Request");
+		body.extractingPath("$.detail").isEqualTo("Line 2: Invalid amount 'abc'");
+	}
+
+	@Test
+	void missingRequestPartReturns400ProblemDetailWithSafeMessage() {
+		var body = assertThat(mockMvc.post()
+				.uri("/test/upload")
+				.contentType(MediaType.MULTIPART_FORM_DATA))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+
+		body.extractingPath("$.status").isEqualTo(400);
+		body.extractingPath("$.title").isEqualTo("Bad Request");
+		body.extractingPath("$.detail").isEqualTo("Missing required part 'file'");
+	}
+
 	private record SampleRequest(
 			@NotBlank(message = "must not be blank")
 			@Size(min = 3, message = "must be at least 3 characters")
@@ -220,6 +249,15 @@ class GlobalExceptionHandlerTest {
 
 		@GetMapping("/test/required-param")
 		void requiredParam(@RequestParam String filter) {
+		}
+
+		@GetMapping("/test/statement-parse-error")
+		void statementParseError() {
+			throw new StatementParseException("Line 2: Invalid amount 'abc'");
+		}
+
+		@PostMapping(path = "/test/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+		void upload(@RequestPart("file") MultipartFile file) {
 		}
 
 	}
