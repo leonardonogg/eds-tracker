@@ -15,6 +15,8 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -157,6 +159,30 @@ public class GlobalExceptionHandler {
 				HttpStatus.NOT_FOUND,
 				"Resource Not Found",
 				"The requested endpoint does not exist"
+		);
+	}
+
+	@ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+	public ProblemDetail handleMediaTypeNotSupported(HttpMediaTypeNotSupportedException ex) {
+		return createProblemDetail(
+				HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+				"Unsupported Media Type",
+				"Content type is not supported for this endpoint"
+		);
+	}
+
+	@ExceptionHandler(HttpMediaTypeNotAcceptableException.class)
+	public ResponseEntity<Void> handleMediaTypeNotAcceptable(HttpMediaTypeNotAcceptableException ex) {
+		return ResponseEntity.status(HttpStatus.NOT_ACCEPTABLE).build();
+	}
+
+	@ExceptionHandler(Exception.class)
+	public ProblemDetail handleUnexpectedException(Exception ex) {
+		log.error("Unhandled exception", ex);
+		return createProblemDetail(
+				HttpStatus.INTERNAL_SERVER_ERROR,
+				"Internal Server Error",
+				"An unexpected error occurred"
 		);
 	}
 

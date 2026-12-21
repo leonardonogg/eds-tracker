@@ -234,6 +234,49 @@ class GlobalExceptionHandlerTest {
 				.doesNotContain("Current request is not a multipart request");
 	}
 
+	@Test
+	void mediaTypeNotSupportedReturns415ProblemDetailWithSafeMessage() {
+		var body = assertThat(mockMvc.post()
+				.uri("/test/upload")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{}"))
+				.hasStatus(415)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+
+		body.extractingPath("$.status").isEqualTo(415);
+		body.extractingPath("$.title").isEqualTo("Unsupported Media Type");
+		body.extractingPath("$.detail").isEqualTo("Content type is not supported for this endpoint");
+		body.extractingPath("$.detail").asString()
+				.doesNotContain("application/json");
+	}
+
+	@Test
+	void mediaTypeNotAcceptableReturns406WithoutBody() {
+		assertThat(mockMvc.get()
+				.uri("/test/json")
+				.accept(MediaType.parseMediaType("text/csv")))
+				.hasStatus(406)
+				.bodyText()
+				.isEmpty();
+	}
+
+	@Test
+	void unexpectedExceptionReturns500ProblemDetailWithoutLeakingDetails() {
+		var body = assertThat(mockMvc.get().uri("/test/unexpected-error"))
+				.hasStatus(500)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+
+		body.extractingPath("$.status").isEqualTo(500);
+		body.extractingPath("$.title").isEqualTo("Internal Server Error");
+		body.extractingPath("$.detail").isEqualTo("An unexpected error occurred");
+		body.extractingPath("$.detail").asString()
+				.doesNotContain("Sensitive")
+				.doesNotContain("credentials")
+				.doesNotContain("IllegalStateException");
+	}
+
 	private record SampleRequest(
 			@NotBlank(message = "must not be blank")
 			@Size(min = 3, message = "must be at least 3 characters")
@@ -296,6 +339,16 @@ class GlobalExceptionHandlerTest {
 		@GetMapping("/test/multipart-error")
 		void multipartError() {
 			throw new MultipartException("Current request is not a multipart request");
+		}
+
+		@GetMapping(path = "/test/json", produces = MediaType.APPLICATION_JSON_VALUE)
+		SampleRequest json() {
+			return new SampleRequest("Valid", new BigDecimal("10.00"));
+		}
+
+		@GetMapping("/test/unexpected-error")
+		void unexpectedError() {
+			throw new IllegalStateException("Sensitive internal database credentials");
 		}
 
 	}
