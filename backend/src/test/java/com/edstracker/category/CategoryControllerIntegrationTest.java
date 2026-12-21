@@ -61,6 +61,7 @@ class CategoryControllerIntegrationTest {
 		Long groceriesId = categoryRepository.findAll().getFirst().getId();
 		var createBody = assertThat(createResult)
 				.hasStatus(201)
+				.hasHeader("Location", "http://localhost/api/categories/" + groceriesId)
 				.bodyJson();
 		createBody.extractingPath("$.id").isEqualTo(groceriesId.intValue());
 		createBody.extractingPath("$.name").isEqualTo("Groceries");

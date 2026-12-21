@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-eds_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-eds_password}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - eds_tracker_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -22,7 +22,7 @@ services:
       DB_USERNAME: ${POSTGRES_USER:-eds_user}
       DB_PASSWORD: ${POSTGRES_PASSWORD:-eds_password}
     ports:
-      - "${BACKEND_PORT:-8080}:8080"
+      - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
     depends_on:
       postgres:
         condition: service_healthy
