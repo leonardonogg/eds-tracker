@@ -16,6 +16,7 @@ import com.edstracker.common.exception.ResourceNotFoundException;
 import com.edstracker.transaction.dto.TransactionFilter;
 import com.edstracker.transaction.dto.TransactionRequest;
 import com.edstracker.transaction.dto.TransactionResponse;
+import com.edstracker.transaction.dto.TransactionSummaryResponse;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -66,6 +67,11 @@ public class TransactionService {
 				.map(TransactionResponse::from);
 
 		return PageResponse.from(page);
+	}
+
+	public TransactionSummaryResponse summarize(TransactionFilter filter) {
+		validateFilter(filter);
+		return transactionRepository.summarize(filter);
 	}
 
 	public TransactionResponse findById(Long id) {

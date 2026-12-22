@@ -2,6 +2,7 @@ package com.edstracker.transaction;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.regex.Pattern;
 
 import com.edstracker.TestcontainersConfiguration;
 import com.edstracker.account.Account;
@@ -725,6 +726,255 @@ class TransactionControllerIntegrationTest {
 		assertThat(reloaded.getAccount().getId()).isEqualTo(primaryAccount.getId());
 		assertThat(reloaded.getExternalId()).isEqualTo(originalExternalId);
 		assertThat(reloaded.getFingerprint()).isEqualTo(originalFingerprint);
+	}
+
+	@Test
+	void summarizeReturnsZerosWhenEmptyOrNoMatches() {
+		assertSummary(
+				mockMvc.get().uri("/api/transactions/summary"),
+				"0.00", "0.00", "0.00", "0.00", "0.00", 0
+		);
+
+		saveTransaction(primaryAccount, groceriesCategory, LocalDate.of(2026, 11, 15),
+				"November groceries", "95.50", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null);
+
+		assertSummary(
+				mockMvc.get().uri("/api/transactions/summary")
+						.queryParam("startDate", "2026-12-01")
+						.queryParam("endDate", "2026-12-31"),
+				"0.00", "0.00", "0.00", "0.00", "0.00", 0
+		);
+	}
+
+	@Test
+	void summarizeAggregatesMixedTypesAndExcludesTransfersAndSavings() {
+		saveTransaction(primaryAccount, salaryCategory, LocalDate.of(2026, 12, 1),
+				"Main salary", "5000.25", TransactionType.INCOME, TransactionDirection.INFLOW, null, null);
+		saveTransaction(primaryAccount, salaryCategory, LocalDate.of(2026, 12, 15),
+				"Bonus", "1250.50", TransactionType.INCOME, TransactionDirection.INFLOW, null, null);
+		saveTransaction(primaryAccount, groceriesCategory, LocalDate.of(2026, 12, 3),
+				"Market", "120.40", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null);
+		saveTransaction(secondaryAccount, groceriesCategory, LocalDate.of(2026, 12, 8),
+				"Pharmacy", "79.95", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null);
+		saveTransaction(secondaryAccount, null, LocalDate.of(2026, 12, 10),
+				"Store refund", "25.10", TransactionType.REFUND, TransactionDirection.INFLOW, null, null);
+		saveTransaction(primaryAccount, null, LocalDate.of(2026, 12, 12),
+				"Transfer out", "400.00", TransactionType.TRANSFER, TransactionDirection.OUTFLOW, null, null);
+		saveTransaction(secondaryAccount, null, LocalDate.of(2026, 12, 12),
+				"Transfer in", "400.00", TransactionType.TRANSFER, TransactionDirection.INFLOW, null, null);
+		saveTransaction(primaryAccount, null, LocalDate.of(2026, 12, 14),
+				"Savings deposit", "1000.00", TransactionType.SAVING, TransactionDirection.OUTFLOW, null, null);
+		saveTransaction(primaryAccount, null, LocalDate.of(2026, 12, 20),
+				"Savings withdrawal", "250.00", TransactionType.SAVING, TransactionDirection.INFLOW, null, null);
+
+		assertSummary(
+				mockMvc.get().uri("/api/transactions/summary"),
+				"6250.75", "200.35", "25.10", "175.25", "6075.50", 9
+		);
+
+		assertSummary(
+				mockMvc.get().uri("/api/transactions/summary").queryParam("type", "TRANSFER"),
+				"0.00", "0.00", "0.00", "0.00", "0.00", 2
+		);
+
+		assertSummary(
+				mockMvc.get().uri("/api/transactions/summary").queryParam("type", "SAVING"),
+				"0.00", "0.00", "0.00", "0.00", "0.00", 2
+		);
+	}
+
+	@Test
+	void summarizeHandlesRefundsExceedingExpenses() {
+		saveTransaction(primaryAccount, salaryCategory, LocalDate.of(2026, 12, 1),
+				"Small income", "100.00", TransactionType.INCOME, TransactionDirection.INFLOW, null, null);
+		saveTransaction(primaryAccount, groceriesCategory, LocalDate.of(2026, 12, 2),
+				"Groceries", "30.25", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null);
+		saveTransaction(primaryAccount, groceriesCategory, LocalDate.of(2026, 12, 5),
+				"Chargeback", "80.50", TransactionType.REFUND, TransactionDirection.INFLOW, null, null);
+
+		assertSummary(
+				mockMvc.get().uri("/api/transactions/summary"),
+				"100.00", "30.25", "80.50", "-50.25", "150.25", 3
+		);
+	}
+
+	@Test
+	void summarizeMatchesListFiltersIncludingWildcardEscaping() {
+		saveTransaction(primaryAccount, groceriesCategory, LocalDate.of(2026, 11, 30),
+				"Previous month", "90.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null);
+		saveTransaction(primaryAccount, groceriesCategory, LocalDate.of(2026, 12, 1),
+				"Market 100% Fresh", "120.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null);
+		saveTransaction(primaryAccount, salaryCategory, LocalDate.of(2026, 12, 5),
+				"Company_Payroll", "5000.00", TransactionType.INCOME, TransactionDirection.INFLOW, null, null);
+		saveTransaction(primaryAccount, null, LocalDate.of(2026, 12, 10),
+				"Cofrinho deposit", "300.00", TransactionType.SAVING, TransactionDirection.OUTFLOW, null, null);
+		saveTransaction(secondaryAccount, groceriesCategory, LocalDate.of(2026, 12, 31),
+				"Bakery 1000", "25.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null);
+		saveTransaction(secondaryAccount, null, LocalDate.of(2026, 12, 20),
+				"Merchant refund", "40.00", TransactionType.REFUND, TransactionDirection.INFLOW, null, null);
+		saveTransaction(secondaryAccount, groceriesCategory, LocalDate.of(2027, 1, 1),
+				"Next month", "15.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null);
+
+		// accountId
+		assertSummary(
+				mockMvc.get().uri("/api/transactions/summary").queryParam("accountId", secondaryAccount.getId().toString()),
+				"0.00", "40.00", "40.00", "0.00", "0.00", 3
+		);
+
+		// categoryId
+		assertSummary(
+				mockMvc.get().uri("/api/transactions/summary").queryParam("categoryId", groceriesCategory.getId().toString()),
+				"0.00", "250.00", "0.00", "250.00", "-250.00", 4
+		);
+
+		// uncategorized=true / false
+		assertSummary(
+				mockMvc.get().uri("/api/transactions/summary").queryParam("uncategorized", "true"),
+				"0.00", "0.00", "40.00", "-40.00", "40.00", 2
+		);
+		assertSummary(
+				mockMvc.get().uri("/api/transactions/summary").queryParam("uncategorized", "false"),
+				"5000.00", "250.00", "0.00", "250.00", "4750.00", 5
+		);
+
+		// type and direction
+		assertSummary(
+				mockMvc.get().uri("/api/transactions/summary")
+						.queryParam("type", "EXPENSE")
+						.queryParam("direction", "OUTFLOW"),
+				"0.00", "250.00", "0.00", "250.00", "-250.00", 4
+		);
+
+		// inclusive month boundaries
+		assertSummary(
+				mockMvc.get().uri("/api/transactions/summary")
+						.queryParam("startDate", "2026-12-01")
+						.queryParam("endDate", "2026-12-31"),
+				"5000.00", "145.00", "40.00", "105.00", "4895.00", 5
+		);
+
+		// case-insensitive search + blank search ignored
+		assertSummary(
+				mockMvc.get().uri("/api/transactions/summary").queryParam("search", "  PAYROLL "),
+				"5000.00", "0.00", "0.00", "0.00", "5000.00", 1
+		);
+		assertSummary(
+				mockMvc.get().uri("/api/transactions/summary").queryParam("search", "   "),
+				"5000.00", "250.00", "40.00", "210.00", "4790.00", 7
+		);
+
+		// LIKE wildcard escaping (% and _)
+		assertSummary(
+				mockMvc.get().uri("/api/transactions/summary").queryParam("search", "100%"),
+				"0.00", "120.00", "0.00", "120.00", "-120.00", 1
+		);
+		assertSummary(
+				mockMvc.get().uri("/api/transactions/summary").queryParam("search", "company_pay"),
+				"5000.00", "0.00", "0.00", "0.00", "5000.00", 1
+		);
+
+		// combined filters
+		assertSummary(
+				mockMvc.get().uri("/api/transactions/summary")
+						.queryParam("accountId", primaryAccount.getId().toString())
+						.queryParam("categoryId", groceriesCategory.getId().toString())
+						.queryParam("startDate", "2026-12-01")
+						.queryParam("endDate", "2026-12-31")
+						.queryParam("search", "market"),
+				"0.00", "120.00", "0.00", "120.00", "-120.00", 1
+		);
+	}
+
+	@Test
+	void summarizeAggregatesAcrossAllPagesWhenOver20Rows() {
+		for (int i = 1; i <= 25; i++) {
+			saveTransaction(primaryAccount, groceriesCategory, LocalDate.of(2026, 12, i),
+					"Purchase " + i, "10.11", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null);
+		}
+
+		// Confirm list endpoint still paginates at default size 20
+		var listBody = assertThat(mockMvc.get().uri("/api/transactions"))
+				.hasStatusOk()
+				.bodyJson();
+		listBody.extractingPath("$.content.length()").isEqualTo(20);
+		listBody.extractingPath("$.totalElements").isEqualTo(25);
+
+		// Confirm summary aggregates all 25 matching rows
+		assertSummary(
+				mockMvc.get().uri("/api/transactions/summary"),
+				"0.00", "252.75", "0.00", "252.75", "-252.75", 25
+		);
+	}
+
+	@Test
+	void summarizeReturns400ProblemDetailForInvalidFilters() {
+		assertThat(mockMvc.get().uri("/api/transactions/summary")
+				.queryParam("startDate", "2026-12-20")
+				.queryParam("endDate", "2026-12-01"))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson()
+				.extractingPath("$.title").isEqualTo("Bad Request");
+
+		assertThat(mockMvc.get().uri("/api/transactions/summary")
+				.queryParam("categoryId", groceriesCategory.getId().toString())
+				.queryParam("uncategorized", "true"))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson()
+				.extractingPath("$.title").isEqualTo("Bad Request");
+
+		var invalidEnumParam = assertThat(mockMvc.get().uri("/api/transactions/summary?type=INVALID_TYPE"))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+		invalidEnumParam.extractingPath("$.title").isEqualTo("Bad Request");
+		invalidEnumParam.extractingPath("$.detail").isEqualTo("Invalid value for parameter 'type'");
+
+		var invalidDateParam = assertThat(mockMvc.get().uri("/api/transactions/summary?startDate=not-a-date"))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+		invalidDateParam.extractingPath("$.title").isEqualTo("Bad Request");
+		invalidDateParam.extractingPath("$.detail").isEqualTo("Invalid value for parameter 'startDate'");
+	}
+
+	private void assertSummary(
+			MockMvcTester.MockMvcRequestBuilder request,
+			String totalIncome,
+			String totalExpenses,
+			String totalRefunds,
+			String netSpending,
+			String netCashFlow,
+			int transactionCount
+	) {
+		var result = request.exchange();
+		assertThat(result)
+				.hasStatusOk()
+				.bodyJson()
+				.isStrictlyEqualTo("""
+						{
+						  "totalIncome": %s,
+						  "totalExpenses": %s,
+						  "totalRefunds": %s,
+						  "netSpending": %s,
+						  "netCashFlow": %s,
+						  "transactionCount": %d
+						}
+						""".formatted(totalIncome, totalExpenses, totalRefunds, netSpending, netCashFlow, transactionCount));
+
+		String rawBody = assertThat(result).bodyText().actual();
+		assertExactJsonNumber(rawBody, "totalIncome", totalIncome);
+		assertExactJsonNumber(rawBody, "totalExpenses", totalExpenses);
+		assertExactJsonNumber(rawBody, "totalRefunds", totalRefunds);
+		assertExactJsonNumber(rawBody, "netSpending", netSpending);
+		assertExactJsonNumber(rawBody, "netCashFlow", netCashFlow);
+		assertExactJsonNumber(rawBody, "transactionCount", Integer.toString(transactionCount));
+	}
+
+	private void assertExactJsonNumber(String rawJson, String field, String expected) {
+		Pattern pattern = Pattern.compile("\"" + Pattern.quote(field) + "\"\\s*:\\s*" + Pattern.quote(expected) + "(?=[,\\}])");
+		assertThat(rawJson).matches(s -> pattern.matcher(s).find());
 	}
 
 	private void assertInvalidTypeDirectionPost(String type, String direction) {

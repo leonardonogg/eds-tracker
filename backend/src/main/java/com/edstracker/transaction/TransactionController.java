@@ -7,6 +7,7 @@ import com.edstracker.common.dto.PageResponse;
 import com.edstracker.transaction.dto.TransactionFilter;
 import com.edstracker.transaction.dto.TransactionRequest;
 import com.edstracker.transaction.dto.TransactionResponse;
+import com.edstracker.transaction.dto.TransactionSummaryResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springdoc.core.annotations.ParameterObject;
@@ -68,6 +69,30 @@ public class TransactionController {
 				search
 		);
 		return transactionService.findAll(filter, pageable);
+	}
+
+	@GetMapping("/summary")
+	public TransactionSummaryResponse summarize(
+			@RequestParam(required = false) Long accountId,
+			@RequestParam(required = false) Long categoryId,
+			@RequestParam(required = false) Boolean uncategorized,
+			@RequestParam(required = false) TransactionType type,
+			@RequestParam(required = false) TransactionDirection direction,
+			@RequestParam(required = false) LocalDate startDate,
+			@RequestParam(required = false) LocalDate endDate,
+			@RequestParam(required = false) String search
+	) {
+		TransactionFilter filter = new TransactionFilter(
+				accountId,
+				categoryId,
+				uncategorized,
+				type,
+				direction,
+				startDate,
+				endDate,
+				search
+		);
+		return transactionService.summarize(filter);
 	}
 
 	@GetMapping("/{id}")

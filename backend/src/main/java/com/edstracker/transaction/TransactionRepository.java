@@ -16,7 +16,9 @@ import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-public interface TransactionRepository extends JpaRepository<Transaction, Long>, JpaSpecificationExecutor<Transaction> {
+public interface TransactionRepository extends JpaRepository<Transaction, Long>,
+		JpaSpecificationExecutor<Transaction>,
+		TransactionRepositoryCustom {
 
 	boolean existsByAccountId(Long accountId);
 
