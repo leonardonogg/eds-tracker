@@ -1,0 +1,39 @@
+@import "tailwindcss";
+
+@theme {
+  /* Dark theme canvas & surfaces */
+  --color-canvas: #0A0A0A;
+  --color-surface: #121218;
+  --color-surface-elevated: #181822;
+  --color-border-subtle: #262636;
+
+  /* Brand accents */
+  --color-accent-cyan: #5adbff;
+  --color-accent-violet: #5a189a;
+  --color-accent-indigo: #0d0630;
+
+  /* Accessible text tokens (>= 4.5:1 on dark surfaces) */
+  --color-text-primary: #f4f4f8;
+  --color-text-secondary: #b4b4c7;
+  --color-text-muted: #8f8fa8;
+
+  /* Semantic transaction hues */
+  --color-inflow: #34d399;
+  --color-outflow: #fb7185;
+  --color-refund: #38bdf8;
+  --color-transfer: #c084fc;
+  --color-saving: #fbbf24;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    background-color: var(--color-canvas);
+    color: var(--color-text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
