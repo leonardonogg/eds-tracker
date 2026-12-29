@@ -24,7 +24,7 @@ public class Account {
 	@Column(nullable = false, length = 100)
 	private String name;
 
-	@Column(nullable = false, length = 50)
+	@Column(length = 50)
 	private String institution;
 
 	@Enumerated(EnumType.STRING)

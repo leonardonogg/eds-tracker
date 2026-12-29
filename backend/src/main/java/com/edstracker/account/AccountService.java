@@ -56,7 +56,7 @@ public class AccountService {
 
 	@Transactional
 	public AccountResponse create(AccountRequest request) {
-		if (accountRepository.existsByInstitutionIgnoreCaseAndNameIgnoreCaseAndType(
+		if (accountRepository.existsDuplicate(
 				request.institution(),
 				request.name(),
 				request.type()
@@ -72,7 +72,7 @@ public class AccountService {
 	public AccountResponse update(Long id, AccountRequest request) {
 		Account account = findAccountOrThrow(id);
 
-		if (accountRepository.existsByInstitutionIgnoreCaseAndNameIgnoreCaseAndTypeAndIdNot(
+		if (accountRepository.existsDuplicateExcludingId(
 				request.institution(),
 				request.name(),
 				request.type(),
@@ -97,6 +97,13 @@ public class AccountService {
 	}
 
 	private ConflictException duplicateAccountConflict(AccountRequest request) {
+		if (request.institution() == null) {
+			return new ConflictException(
+					"Account '" + request.name()
+							+ "' with type " + request.type()
+							+ " already exists"
+			);
+		}
 		return new ConflictException(
 				"Account '" + request.name()
 						+ "' for institution '" + request.institution()

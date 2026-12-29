@@ -20,6 +20,9 @@ public final class TransactionSpecifications {
 			if (filter.accountId() != null) {
 				predicates.add(cb.equal(root.get("account").get("id"), filter.accountId()));
 			}
+			if (filter.accountIds() != null && !filter.accountIds().isEmpty()) {
+				predicates.add(root.get("account").get("id").in(filter.accountIds()));
+			}
 			if (filter.categoryId() != null) {
 				predicates.add(cb.equal(root.get("category").get("id"), filter.categoryId()));
 			}

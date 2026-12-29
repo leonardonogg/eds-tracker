@@ -130,6 +130,9 @@ public class TransactionService {
 	}
 
 	private void validateFilter(TransactionFilter filter) {
+		if (filter.accountId() != null && filter.accountIds() != null && !filter.accountIds().isEmpty()) {
+			throw new BadRequestException("Cannot filter by both accountId and accountIds");
+		}
 		if (filter.startDate() != null && filter.endDate() != null && filter.startDate().isAfter(filter.endDate())) {
 			throw new BadRequestException("startDate must not be after endDate");
 		}

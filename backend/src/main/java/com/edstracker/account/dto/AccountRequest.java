@@ -10,7 +10,6 @@ public record AccountRequest(
 		@Size(max = 100, message = "must be at most 100 characters")
 		String name,
 
-		@NotBlank(message = "must not be blank")
 		@Size(max = 50, message = "must be at most 50 characters")
 		String institution,
 
@@ -20,7 +19,10 @@ public record AccountRequest(
 
 	public AccountRequest {
 		name = name != null ? name.trim() : null;
-		institution = institution != null ? institution.trim() : null;
+		if (institution != null) {
+			String trimmed = institution.trim();
+			institution = trimmed.isEmpty() ? null : trimmed;
+		}
 	}
 
 }
