@@ -907,6 +907,124 @@ class TransactionControllerIntegrationTest {
 	}
 
 	@Test
+	void supportsMultiAccountIdsFilterOnListAndSummaryAndRejectsConflictWithAccountId() {
+		Account nullInstAccount = accountRepository.save(new Account("Shared Card", null, AccountType.CREDIT_CARD));
+
+		saveTransaction(primaryAccount, salaryCategory, LocalDate.of(2026, 12, 1),
+				"Primary salary", "5000.00", TransactionType.INCOME, TransactionDirection.INFLOW, null, null);
+		saveTransaction(primaryAccount, groceriesCategory, LocalDate.of(2026, 12, 5),
+				"Primary market", "120.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null);
+		saveTransaction(secondaryAccount, groceriesCategory, LocalDate.of(2026, 12, 10),
+				"Secondary pharmacy", "30.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null);
+		saveTransaction(nullInstAccount, groceriesCategory, LocalDate.of(2026, 12, 12),
+				"Card groceries", "80.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null);
+		saveTransaction(nullInstAccount, null, LocalDate.of(2026, 12, 15),
+				"Card refund", "20.00", TransactionType.REFUND, TransactionDirection.INFLOW, null, null);
+		saveTransaction(nullInstAccount, null, LocalDate.of(2026, 12, 18),
+				"Card payment transfer", "100.00", TransactionType.TRANSFER, TransactionDirection.INFLOW, null, null);
+
+		String commaIds = primaryAccount.getId() + "," + nullInstAccount.getId();
+
+		// Comma-separated accountIds on list endpoint (also confirms null accountInstitution serializes cleanly)
+		var commaListBody = assertThat(mockMvc.get()
+				.uri("/api/transactions")
+				.queryParam("accountIds", commaIds))
+				.hasStatusOk()
+				.bodyJson();
+		commaListBody.extractingPath("$.content[*].description")
+				.asArray()
+				.containsExactly(
+						"Card payment transfer",
+						"Card refund",
+						"Card groceries",
+						"Primary market",
+						"Primary salary"
+				);
+		commaListBody.extractingPath("$.content[0].accountInstitution").isNull();
+
+		// Repeated accountIds query params on list endpoint
+		assertDescriptions(
+				mockMvc.get()
+						.uri("/api/transactions")
+						.queryParam("accountIds", primaryAccount.getId().toString())
+						.queryParam("accountIds", nullInstAccount.getId().toString()),
+				"Card payment transfer",
+				"Card refund",
+				"Card groceries",
+				"Primary market",
+				"Primary salary"
+		);
+
+		// Comma-separated and repeated accountIds on summary endpoint
+		assertSummary(
+				mockMvc.get()
+						.uri("/api/transactions/summary")
+						.queryParam("accountIds", commaIds),
+				"5000.00", "200.00", "20.00", "180.00", "4820.00", 5
+		);
+		assertSummary(
+				mockMvc.get()
+						.uri("/api/transactions/summary")
+						.queryParam("accountIds", primaryAccount.getId().toString())
+						.queryParam("accountIds", nullInstAccount.getId().toString()),
+				"5000.00", "200.00", "20.00", "180.00", "4820.00", 5
+		);
+
+		// Empty accountIds behaves as unfiltered
+		assertDescriptions(
+				mockMvc.get()
+						.uri("/api/transactions")
+						.queryParam("accountIds", ""),
+				"Card payment transfer",
+				"Card refund",
+				"Card groceries",
+				"Secondary pharmacy",
+				"Primary market",
+				"Primary salary"
+		);
+
+		// Combining accountId with empty accountIds does not conflict
+		assertDescriptions(
+				mockMvc.get()
+						.uri("/api/transactions")
+						.queryParam("accountId", secondaryAccount.getId().toString())
+						.queryParam("accountIds", ""),
+				"Secondary pharmacy"
+		);
+
+		// Combining accountId and non-empty accountIds -> 400 on list and summary
+		var listConflict = assertThat(mockMvc.get()
+				.uri("/api/transactions")
+				.queryParam("accountId", primaryAccount.getId().toString())
+				.queryParam("accountIds", secondaryAccount.getId().toString()))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+		listConflict.extractingPath("$.title").isEqualTo("Bad Request");
+		listConflict.extractingPath("$.detail").isEqualTo("Cannot filter by both accountId and accountIds");
+
+		var summaryConflict = assertThat(mockMvc.get()
+				.uri("/api/transactions/summary")
+				.queryParam("accountId", primaryAccount.getId().toString())
+				.queryParam("accountIds", secondaryAccount.getId().toString()))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+		summaryConflict.extractingPath("$.title").isEqualTo("Bad Request");
+		summaryConflict.extractingPath("$.detail").isEqualTo("Cannot filter by both accountId and accountIds");
+
+		// Invalid accountIds value -> 400 ProblemDetail
+		var invalidIds = assertThat(mockMvc.get()
+				.uri("/api/transactions")
+				.queryParam("accountIds", "not-a-number"))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+		invalidIds.extractingPath("$.title").isEqualTo("Bad Request");
+		invalidIds.extractingPath("$.detail").isEqualTo("Invalid value for parameter 'accountIds'");
+	}
+
+	@Test
 	void summarizeReturns400ProblemDetailForInvalidFilters() {
 		assertThat(mockMvc.get().uri("/api/transactions/summary")
 				.queryParam("startDate", "2026-12-20")

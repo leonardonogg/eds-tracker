@@ -192,8 +192,8 @@ class AccountControllerIntegrationTest {
 		blankBody.extractingPath("$.status").isEqualTo(400);
 		blankBody.extractingPath("$.title").isEqualTo("Validation Failed");
 		blankBody.extractingPath("$.errors.name").isNotNull();
-		blankBody.extractingPath("$.errors.institution").isNotNull();
 		blankBody.extractingPath("$.errors.type").isNotNull();
+		blankBody.extractingPath("$.errors").asMap().doesNotContainKey("institution");
 
 		String tooLongName = "a".repeat(101);
 		String tooLongInstitution = "b".repeat(51);
@@ -376,6 +376,172 @@ class AccountControllerIntegrationTest {
 		assertThat(accountRepository.findById(mercadoAccount.getId())).get()
 				.extracting(Account::getInstitution, Account::getName, Account::getType)
 				.containsExactly("Mercado Pago", "Main", AccountType.CHECKING);
+	}
+
+	@Test
+	void allowsOptionalInstitutionAndEnforcesCoalescedUniqueness() {
+		// Omitted institution -> persisted as null
+		var omittedBody = assertThat(mockMvc.post()
+				.uri("/api/accounts")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "name": "Nubank",
+						  "type": "CHECKING"
+						}
+						"""))
+				.hasStatus(201)
+				.bodyJson();
+		omittedBody.extractingPath("$.name").isEqualTo("Nubank");
+		omittedBody.extractingPath("$.institution").isNull();
+		omittedBody.extractingPath("$.type").isEqualTo("CHECKING");
+
+		Account omittedAccount = accountRepository.findAll().getFirst();
+		assertThat(omittedAccount.getInstitution()).isNull();
+
+		// Explicit null institution with different type -> 201
+		var explicitNullBody = assertThat(mockMvc.post()
+				.uri("/api/accounts")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "name": "Nubank",
+						  "institution": null,
+						  "type": "CREDIT_CARD"
+						}
+						"""))
+				.hasStatus(201)
+				.bodyJson();
+		explicitNullBody.extractingPath("$.institution").isNull();
+
+		// Blank institution normalized to null -> 201
+		var blankInstBody = assertThat(mockMvc.post()
+				.uri("/api/accounts")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "name": "Nubank",
+						  "institution": "   ",
+						  "type": "SAVINGS"
+						}
+						"""))
+				.hasStatus(201)
+				.bodyJson();
+		blankInstBody.extractingPath("$.institution").isNull();
+
+		Account savingsAccount = accountRepository.findAll().stream()
+				.filter(account -> account.getType() == AccountType.SAVINGS)
+				.findFirst()
+				.orElseThrow();
+		assertThat(savingsAccount.getInstitution()).isNull();
+
+		// Duplicate (null, name, type) ignoring case/whitespace -> 409 without "null" in detail
+		var nullDuplicateConflict = assertThat(mockMvc.post()
+				.uri("/api/accounts")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "name": "  nubank  ",
+						  "institution": "   ",
+						  "type": "CHECKING"
+						}
+						"""))
+				.hasStatus(409)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+		nullDuplicateConflict.extractingPath("$.status").isEqualTo(409);
+		nullDuplicateConflict.extractingPath("$.title").isEqualTo("Conflict");
+		nullDuplicateConflict.extractingPath("$.detail").asString()
+				.isEqualTo("Account 'nubank' with type CHECKING already exists")
+				.doesNotContain("null");
+
+		// Same (name, type) with non-null institution is distinct under COALESCE -> 201
+		var withInstitutionBody = assertThat(mockMvc.post()
+				.uri("/api/accounts")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "name": "Nubank",
+						  "institution": "Nubank",
+						  "type": "CHECKING"
+						}
+						"""))
+				.hasStatus(201)
+				.bodyJson();
+		withInstitutionBody.extractingPath("$.institution").isEqualTo("Nubank");
+
+		Account withInstitution = accountRepository.findAll().stream()
+				.filter(account -> account.getInstitution() != null)
+				.findFirst()
+				.orElseThrow();
+
+		// PUT clearing institution to blank collides with existing null-institution account -> 409
+		var updateConflict = assertThat(mockMvc.put()
+				.uri("/api/accounts/{id}", withInstitution.getId())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "name": "NUBANK",
+						  "institution": "   ",
+						  "type": "CHECKING"
+						}
+						"""))
+				.hasStatus(409)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+		updateConflict.extractingPath("$.detail").asString()
+				.isEqualTo("Account 'NUBANK' with type CHECKING already exists")
+				.doesNotContain("null");
+
+		// PUT clearing institution to null when unique -> 200 persisted as null
+		var updateClearBody = assertThat(mockMvc.put()
+				.uri("/api/accounts/{id}", withInstitution.getId())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "name": "Nubank Alt",
+						  "institution": null,
+						  "type": "CHECKING"
+						}
+						"""))
+				.hasStatusOk()
+				.bodyJson();
+		updateClearBody.extractingPath("$.institution").isNull();
+		assertThat(accountRepository.findById(withInstitution.getId())).get()
+				.extracting(Account::getInstitution)
+				.isNull();
+
+		// PUT same-account casing update with null institution remains allowed -> 200
+		assertThat(mockMvc.put()
+				.uri("/api/accounts/{id}", omittedAccount.getId())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "name": "nubank",
+						  "institution": "   ",
+						  "type": "CHECKING"
+						}
+						"""))
+				.hasStatusOk()
+				.bodyJson()
+				.extractingPath("$.institution").isNull();
+
+		// Restore one account with non-null institution to verify GET filtering
+		accountRepository.save(new Account("Wallet", "Nubank", AccountType.SAVINGS));
+
+		var allAccounts = assertThat(mockMvc.get().uri("/api/accounts"))
+				.hasStatusOk()
+				.bodyJson();
+		allAccounts.extractingPath("$").asArray().hasSize(5);
+
+		var filteredByInstitution = assertThat(mockMvc.get()
+				.uri("/api/accounts")
+				.queryParam("institution", "Nubank"))
+				.hasStatusOk()
+				.bodyJson();
+		filteredByInstitution.extractingPath("$[*].name")
+				.asArray()
+				.containsExactly("Wallet");
 	}
 
 	@Test
