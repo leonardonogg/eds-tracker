@@ -203,11 +203,12 @@ describe('buildQueryString and transaction query endpoints', () => {
     fetchSpy.mockRestore();
   });
 
-  it('omits undefined, null, and empty values and appends array values', () => {
+  it('omits undefined, null, empty strings, and empty arrays while appending array values', () => {
     expect(buildQueryString(undefined)).toBe('');
     expect(
       buildQueryString({
         accountId: 2,
+        accountIds: [],
         categoryId: undefined,
         search: '',
         uncategorized: true,
@@ -217,9 +218,12 @@ describe('buildQueryString and transaction query endpoints', () => {
     ).toBe(
       '?accountId=2&uncategorized=true&sort=transactionDate%2Cdesc&sort=id%2Cdesc',
     );
+    expect(buildQueryString({ accountIds: [1, 3] })).toBe(
+      '?accountIds=1&accountIds=3',
+    );
   });
 
-  it('serializes listTransactions and getTransactionSummary filters', async () => {
+  it('serializes listTransactions and getTransactionSummary filters including accountIds', async () => {
     fetchSpy
       .mockResolvedValueOnce(
         new Response(
@@ -250,7 +254,7 @@ describe('buildQueryString and transaction query endpoints', () => {
       );
 
     await listTransactions({
-      accountId: 1,
+      accountIds: [1, 3],
       startDate: '2026-12-01',
       endDate: '2026-12-31',
       uncategorized: true,
@@ -259,17 +263,17 @@ describe('buildQueryString and transaction query endpoints', () => {
       sort: ['transactionDate,desc', 'id,desc'],
     });
     await getTransactionSummary({
-      accountId: 1,
+      accountIds: [1, 3],
       startDate: '2026-12-01',
       endDate: '2026-12-31',
       search: 'market',
     });
 
     expect(fetchSpy.mock.calls[0][0]).toBe(
-      '/api/transactions?accountId=1&startDate=2026-12-01&endDate=2026-12-31&uncategorized=true&page=1&size=20&sort=transactionDate%2Cdesc&sort=id%2Cdesc',
+      '/api/transactions?accountIds=1&accountIds=3&startDate=2026-12-01&endDate=2026-12-31&uncategorized=true&page=1&size=20&sort=transactionDate%2Cdesc&sort=id%2Cdesc',
     );
     expect(fetchSpy.mock.calls[1][0]).toBe(
-      '/api/transactions/summary?accountId=1&startDate=2026-12-01&endDate=2026-12-31&search=market',
+      '/api/transactions/summary?accountIds=1&accountIds=3&startDate=2026-12-01&endDate=2026-12-31&search=market',
     );
   });
 });

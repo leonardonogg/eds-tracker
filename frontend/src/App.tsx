@@ -2,8 +2,15 @@ import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle } from 'lucide-react';
 import { useState } from 'react';
 import { listAccounts } from './api/accounts';
-import type { AccountResponse } from './api/types';
+import type { AccountResponse, AccountType } from './api/types';
 import { AccountModal } from './components/accounts/AccountModal';
+import {
+  groupAccountsByName,
+  normalizeAccountGroupKey,
+  type AccountGroup,
+  type AccountSelection,
+  type AccountSnapshotWarning,
+} from './components/accounts/accountMeta';
 import { AccountTabs } from './components/accounts/AccountTabs';
 import { BalanceHeader } from './components/accounts/BalanceHeader';
 import { BalanceSnapshotModal } from './components/accounts/BalanceSnapshotModal';
@@ -16,6 +23,8 @@ interface AccountModalState {
   account: AccountResponse | null;
   initialConfirmDelete: boolean;
   isFirstAccount: boolean;
+  prefilledGroupName: string | null;
+  existingGroupTypes: AccountType[];
 }
 
 const CLOSED_ACCOUNT_MODAL: AccountModalState = {
@@ -23,6 +32,8 @@ const CLOSED_ACCOUNT_MODAL: AccountModalState = {
   account: null,
   initialConfirmDelete: false,
   isFirstAccount: false,
+  prefilledGroupName: null,
+  existingGroupTypes: [],
 };
 
 export function App() {
@@ -31,35 +42,65 @@ export function App() {
     queryFn: () => listAccounts(),
   });
 
-  const [selectedAccountId, setSelectedAccountId] = useState<number | null>(
-    null,
-  );
+  const [selection, setSelection] = useState<AccountSelection>({ mode: 'all' });
   const [accountModalState, setAccountModalState] =
     useState<AccountModalState>(CLOSED_ACCOUNT_MODAL);
   const [snapshotModalAccountId, setSnapshotModalAccountId] = useState<
     number | null
   >(null);
-  const [snapshotWarning, setSnapshotWarning] = useState<{
-    accountId: number;
-    message: string;
-  } | null>(null);
+  const [snapshotWarnings, setSnapshotWarnings] = useState<
+    AccountSnapshotWarning[]
+  >([]);
 
   const accounts = accountsQuery.data ?? [];
-  const selectedAccount =
-    selectedAccountId !== null
-      ? (accounts.find((account) => account.id === selectedAccountId) ?? null)
-      : null;
-  const effectiveSelectedAccountId = selectedAccount?.id ?? null;
+  const accountGroups = groupAccountsByName(accounts);
+
+  let effectiveSelection: AccountSelection = { mode: 'all' };
+  let activeGroup: AccountGroup | null = null;
+  let selectedAccount: AccountResponse | null = null;
+
+  if (selection.mode === 'account') {
+    const matchedAccount =
+      accounts.find((account) => account.id === selection.accountId) ?? null;
+    if (matchedAccount) {
+      effectiveSelection = selection;
+      selectedAccount = matchedAccount;
+      activeGroup =
+        accountGroups.find((group) =>
+          group.accounts.some((item) => item.id === matchedAccount.id),
+        ) ?? null;
+    }
+  } else if (selection.mode === 'group') {
+    const matchedGroup =
+      accountGroups.find((group) => group.key === selection.groupKey) ?? null;
+    if (matchedGroup) {
+      if (matchedGroup.accounts.length === 1) {
+        effectiveSelection = {
+          mode: 'account',
+          accountId: matchedGroup.accounts[0].id,
+        };
+        selectedAccount = matchedGroup.accounts[0];
+        activeGroup = matchedGroup;
+      } else {
+        effectiveSelection = selection;
+        activeGroup = matchedGroup;
+      }
+    }
+  }
+
+  const summaryAccounts =
+    effectiveSelection.mode === 'group' && activeGroup
+      ? activeGroup.accounts
+      : accounts;
+  const summaryLabel =
+    effectiveSelection.mode === 'group' && activeGroup
+      ? `${activeGroup.displayName} balance summary`
+      : 'All accounts balance summary';
+
   const snapshotModalAccount =
     snapshotModalAccountId !== null
       ? (accounts.find((account) => account.id === snapshotModalAccountId) ??
         null)
-      : null;
-  const activeSnapshotWarning =
-    snapshotWarning &&
-    selectedAccount &&
-    snapshotWarning.accountId === selectedAccount.id
-      ? snapshotWarning.message
       : null;
 
   function openCreateAccountModal(isFirstAccount: boolean) {
@@ -68,6 +109,19 @@ export function App() {
       account: null,
       initialConfirmDelete: false,
       isFirstAccount,
+      prefilledGroupName: null,
+      existingGroupTypes: [],
+    });
+  }
+
+  function openAddTypeModal(group: AccountGroup) {
+    setAccountModalState({
+      open: true,
+      account: null,
+      initialConfirmDelete: false,
+      isFirstAccount: false,
+      prefilledGroupName: group.displayName,
+      existingGroupTypes: group.accounts.map((account) => account.type),
     });
   }
 
@@ -80,46 +134,62 @@ export function App() {
       account,
       initialConfirmDelete,
       isFirstAccount: false,
+      prefilledGroupName: null,
+      existingGroupTypes: [],
     });
   }
 
-  function handleAccountCreated(
-    created: AccountResponse,
-    warningMessage?: string,
+  function handleAccountsCreated(
+    createdAccounts: AccountResponse[],
+    warnings: AccountSnapshotWarning[],
   ) {
-    setSelectedAccountId(created.id);
-    if (warningMessage) {
-      setSnapshotWarning({ accountId: created.id, message: warningMessage });
-    } else {
-      setSnapshotWarning(null);
+    if (createdAccounts.length === 1) {
+      setSelection({ mode: 'account', accountId: createdAccounts[0].id });
+    } else if (createdAccounts.length >= 2) {
+      setSelection({
+        mode: 'group',
+        groupKey: normalizeAccountGroupKey(createdAccounts[0].name),
+      });
+    }
+
+    if (warnings.length > 0) {
+      setSnapshotWarnings((prev) => {
+        const incomingIds = new Set(warnings.map((item) => item.accountId));
+        return [
+          ...prev.filter((item) => !incomingIds.has(item.accountId)),
+          ...warnings,
+        ];
+      });
     }
   }
 
   function handleAccountDeleted(accountId: number) {
-    if (selectedAccountId === accountId) {
-      setSelectedAccountId(null);
-    }
+    setSelection((prev) =>
+      prev.mode === 'account' && prev.accountId === accountId
+        ? { mode: 'all' }
+        : prev,
+    );
     if (snapshotModalAccountId === accountId) {
       setSnapshotModalAccountId(null);
     }
-    if (snapshotWarning?.accountId === accountId) {
-      setSnapshotWarning(null);
-    }
+    setSnapshotWarnings((prev) =>
+      prev.filter((warning) => warning.accountId !== accountId),
+    );
+  }
+
+  function dismissSnapshotWarning(accountId: number) {
+    setSnapshotWarnings((prev) =>
+      prev.filter((warning) => warning.accountId !== accountId),
+    );
   }
 
   return (
     <div className="min-h-screen bg-canvas text-text-primary">
-      <WorkspaceHeader
-        hasAccounts={accounts.length > 0}
-        onAddAccount={() => openCreateAccountModal(accounts.length === 0)}
-      />
+      <WorkspaceHeader />
 
       <main className="mx-auto max-w-6xl space-y-6 px-6 py-8">
         {accountsQuery.isPending ? (
-          <div
-            aria-label="Loading accounts"
-            className="space-y-4"
-          >
+          <div aria-label="Loading accounts" className="space-y-4">
             <div className="h-11 w-full animate-pulse rounded-xl bg-surface" />
             <div className="grid gap-4 md:grid-cols-3">
               <div className="h-28 animate-pulse rounded-2xl bg-surface" />
@@ -160,20 +230,30 @@ export function App() {
           <>
             <AccountTabs
               accounts={accounts}
-              selectedAccountId={effectiveSelectedAccountId}
-              onSelectAccount={setSelectedAccountId}
+              groups={accountGroups}
+              selection={effectiveSelection}
+              onSelectAll={() => setSelection({ mode: 'all' })}
+              onSelectGroup={(groupKey) =>
+                setSelection({ mode: 'group', groupKey })
+              }
+              onSelectAccount={(accountId) =>
+                setSelection({ mode: 'account', accountId })
+              }
+              onAddAccount={() => openCreateAccountModal(false)}
+              onAddType={openAddTypeModal}
             />
 
             <BalanceHeader
-              accounts={accounts}
+              accounts={summaryAccounts}
               selectedAccount={selectedAccount}
+              summaryLabel={summaryLabel}
               onOpenSnapshots={(account) =>
                 setSnapshotModalAccountId(account.id)
               }
               onEditAccount={(account) => openEditAccountModal(account, false)}
               onDeleteAccount={(account) => openEditAccountModal(account, true)}
-              snapshotWarning={activeSnapshotWarning}
-              onDismissSnapshotWarning={() => setSnapshotWarning(null)}
+              snapshotWarnings={snapshotWarnings}
+              onDismissSnapshotWarning={dismissSnapshotWarning}
             />
 
             <section
@@ -197,8 +277,10 @@ export function App() {
         account={accountModalState.account}
         initialConfirmDelete={accountModalState.initialConfirmDelete}
         isFirstAccount={accountModalState.isFirstAccount}
+        prefilledGroupName={accountModalState.prefilledGroupName}
+        existingGroupTypes={accountModalState.existingGroupTypes}
         onClose={() => setAccountModalState(CLOSED_ACCOUNT_MODAL)}
-        onAccountCreated={handleAccountCreated}
+        onAccountsCreated={handleAccountsCreated}
         onAccountUpdated={() => undefined}
         onAccountDeleted={handleAccountDeleted}
       />
@@ -207,11 +289,7 @@ export function App() {
         open={snapshotModalAccount !== null}
         account={snapshotModalAccount}
         onClose={() => setSnapshotModalAccountId(null)}
-        onSnapshotSaved={(accountId) => {
-          if (snapshotWarning?.accountId === accountId) {
-            setSnapshotWarning(null);
-          }
-        }}
+        onSnapshotSaved={dismissSnapshotWarning}
       />
     </div>
   );

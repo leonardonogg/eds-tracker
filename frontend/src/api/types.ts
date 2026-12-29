@@ -37,14 +37,14 @@ export interface ProblemDetail {
 
 export interface AccountRequest {
   name: string;
-  institution: string;
+  institution?: string | null;
   type: AccountType;
 }
 
 export interface AccountResponse {
   id: number;
   name: string;
-  institution: string;
+  institution: string | null;
   type: AccountType;
   createdAt: string;
   updatedAt: string;
@@ -104,7 +104,7 @@ export interface TransactionResponse {
   id: number;
   accountId: number;
   accountName: string;
-  accountInstitution: string;
+  accountInstitution: string | null;
   accountType: AccountType;
   categoryId: number | null;
   categoryName: string | null;
@@ -120,6 +120,7 @@ export interface TransactionResponse {
 
 export type TransactionSummaryParams = {
   accountId?: number;
+  accountIds?: number[];
   categoryId?: number;
   uncategorized?: boolean;
   type?: TransactionType;

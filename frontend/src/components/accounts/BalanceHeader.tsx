@@ -13,30 +13,48 @@ import { getAccountBalance } from '../../api/accounts';
 import type { AccountResponse } from '../../api/types';
 import { formatCurrency, formatDate } from '../../lib/format';
 import { queryKeys } from '../../lib/queryKeys';
-import { ACCOUNT_TYPE_LABELS, sumAmountsInCents } from './accountMeta';
+import {
+  ACCOUNT_TYPE_LABELS,
+  sumAmountsInCents,
+  type AccountSnapshotWarning,
+} from './accountMeta';
 
 export interface BalanceHeaderProps {
   accounts: AccountResponse[];
   selectedAccount: AccountResponse | null;
+  summaryLabel: string;
   onOpenSnapshots: (account: AccountResponse) => void;
   onEditAccount: (account: AccountResponse) => void;
   onDeleteAccount: (account: AccountResponse) => void;
-  snapshotWarning?: string | null;
-  onDismissSnapshotWarning?: () => void;
+  snapshotWarnings: AccountSnapshotWarning[];
+  onDismissSnapshotWarning: (accountId: number) => void;
 }
 
 export function BalanceHeader({
   accounts,
   selectedAccount,
+  summaryLabel,
   onOpenSnapshots,
   onEditAccount,
   onDeleteAccount,
-  snapshotWarning,
+  snapshotWarnings,
   onDismissSnapshotWarning,
 }: BalanceHeaderProps) {
   if (selectedAccount === null) {
-    return <AllAccountsBalanceHeader accounts={accounts} />;
+    return (
+      <SummaryBalanceHeader
+        accounts={accounts}
+        summaryLabel={summaryLabel}
+        snapshotWarnings={snapshotWarnings}
+        onOpenSnapshots={onOpenSnapshots}
+        onDismissSnapshotWarning={onDismissSnapshotWarning}
+      />
+    );
   }
+
+  const warning =
+    snapshotWarnings.find((item) => item.accountId === selectedAccount.id) ??
+    null;
 
   return (
     <SingleAccountBalanceHeader
@@ -44,17 +62,29 @@ export function BalanceHeader({
       onOpenSnapshots={onOpenSnapshots}
       onEditAccount={onEditAccount}
       onDeleteAccount={onDeleteAccount}
-      snapshotWarning={snapshotWarning}
-      onDismissSnapshotWarning={onDismissSnapshotWarning}
+      snapshotWarning={warning}
+      onDismissSnapshotWarning={() =>
+        onDismissSnapshotWarning(selectedAccount.id)
+      }
     />
   );
 }
 
-interface AllAccountsBalanceHeaderProps {
+interface SummaryBalanceHeaderProps {
   accounts: AccountResponse[];
+  summaryLabel: string;
+  snapshotWarnings: AccountSnapshotWarning[];
+  onOpenSnapshots: (account: AccountResponse) => void;
+  onDismissSnapshotWarning: (accountId: number) => void;
 }
 
-function AllAccountsBalanceHeader({ accounts }: AllAccountsBalanceHeaderProps) {
+function SummaryBalanceHeader({
+  accounts,
+  summaryLabel,
+  snapshotWarnings,
+  onOpenSnapshots,
+  onDismissSnapshotWarning,
+}: SummaryBalanceHeaderProps) {
   const balanceQueries = useQueries({
     queries: accounts.map((account) => ({
       queryKey: queryKeys.balances.byAccount(account.id),
@@ -85,10 +115,16 @@ function AllAccountsBalanceHeader({ accounts }: AllAccountsBalanceHeaderProps) {
 
   const cashTotal = sumAmountsInCents(cashValues);
   const creditCardTotal = sumAmountsInCents(creditCardValues);
+  // Credit card debt is stored as a negative balance, so adding gives net balance.
   const netTotal = sumAmountsInCents([cashTotal, creditCardTotal]);
 
+  const accountsById = new Map(accounts.map((account) => [account.id, account]));
+  const scopedWarnings = snapshotWarnings.filter((warning) =>
+    accountsById.has(warning.accountId),
+  );
+
   return (
-    <section aria-label="All accounts balance summary" className="space-y-3">
+    <section aria-label={summaryLabel} className="space-y-3">
       {failedCount > 0 && (
         <div
           role="alert"
@@ -128,23 +164,39 @@ function AllAccountsBalanceHeader({ accounts }: AllAccountsBalanceHeaderProps) {
         />
         <SummaryCard
           label="Net"
+          subtitle="After credit card balance"
           value={netTotal}
           isLoading={isLoading}
           unavailable={allFailed}
           icon={
             <Scale className="h-4 w-4 text-accent-cyan" aria-hidden="true" />
           }
-          accentClassName={
-            netTotal < 0 ? 'text-outflow' : 'text-accent-cyan'
-          }
+          accentClassName={netTotal < 0 ? 'text-outflow' : 'text-accent-cyan'}
         />
       </div>
+
+      {scopedWarnings.map((warning) => {
+        const targetAccount = accountsById.get(warning.accountId);
+        if (!targetAccount) {
+          return null;
+        }
+        return (
+          <SnapshotWarningBanner
+            key={warning.accountId}
+            warning={warning}
+            showAccountPrefix
+            onOpenDetails={() => onOpenSnapshots(targetAccount)}
+            onDismiss={() => onDismissSnapshotWarning(warning.accountId)}
+          />
+        );
+      })}
     </section>
   );
 }
 
 interface SummaryCardProps {
   label: string;
+  subtitle?: string;
   value: number;
   isLoading: boolean;
   unavailable: boolean;
@@ -154,6 +206,7 @@ interface SummaryCardProps {
 
 function SummaryCard({
   label,
+  subtitle,
   value,
   isLoading,
   unavailable,
@@ -190,6 +243,9 @@ function SummaryCard({
             {formatCurrency(value)}
           </p>
         )}
+        {subtitle && (
+          <p className="mt-1 text-xs text-text-muted">{subtitle}</p>
+        )}
       </div>
     </article>
   );
@@ -200,8 +256,8 @@ interface SingleAccountBalanceHeaderProps {
   onOpenSnapshots: (account: AccountResponse) => void;
   onEditAccount: (account: AccountResponse) => void;
   onDeleteAccount: (account: AccountResponse) => void;
-  snapshotWarning?: string | null;
-  onDismissSnapshotWarning?: () => void;
+  snapshotWarning: AccountSnapshotWarning | null;
+  onDismissSnapshotWarning: () => void;
 }
 
 function SingleAccountBalanceHeader({
@@ -219,10 +275,7 @@ function SingleAccountBalanceHeader({
 
   const balance = balanceQuery.data;
   const latestSnapshot = balance?.latestSnapshot ?? null;
-  const untrackedDifference = balance?.untrackedDifference ?? null;
   const trackedDeltaAfterSnapshot = balance?.trackedDeltaAfterSnapshot ?? null;
-  const hasUntrackedDifference =
-    untrackedDifference !== null && untrackedDifference !== 0;
 
   return (
     <section
@@ -235,9 +288,6 @@ function SingleAccountBalanceHeader({
             <h2 className="text-lg font-semibold text-text-primary">
               {account.name}
             </h2>
-            <span className="text-sm text-text-muted">
-              {account.institution}
-            </span>
             <span className="rounded-md border border-border-subtle bg-surface-elevated px-2 py-0.5 text-xs font-medium text-text-secondary">
               {ACCOUNT_TYPE_LABELS[account.type]}
             </span>
@@ -260,15 +310,17 @@ function SingleAccountBalanceHeader({
                 : 'Unexpected error'}
             </p>
           ) : (
-            <p
-              className={`mt-1 text-3xl font-semibold tracking-tight tabular-nums ${
+            <button
+              type="button"
+              onClick={() => onOpenSnapshots(account)}
+              className={`mt-1 block rounded-lg text-left text-3xl font-semibold tracking-tight tabular-nums transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-cyan ${
                 (balance?.estimatedCurrentBalance ?? 0) < 0
                   ? 'text-outflow'
                   : 'text-text-primary'
               }`}
             >
               {formatCurrency(balance?.estimatedCurrentBalance ?? 0)}
-            </p>
+            </button>
           )}
         </div>
 
@@ -279,7 +331,7 @@ function SingleAccountBalanceHeader({
             className="inline-flex items-center gap-1.5 rounded-lg border border-accent-cyan/40 bg-accent-cyan/15 px-3 py-2 text-sm font-medium text-accent-cyan transition-colors hover:bg-accent-cyan/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-cyan"
           >
             <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-            <span>Set Balance</span>
+            <span>Balance Details</span>
           </button>
 
           <button
@@ -308,8 +360,10 @@ function SingleAccountBalanceHeader({
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border-subtle pt-4 text-xs text-text-secondary">
           {latestSnapshot ? (
             <>
-              <span
-                className={`inline-flex items-center rounded-md border px-2 py-0.5 font-medium ${
+              <button
+                type="button"
+                onClick={() => onOpenSnapshots(account)}
+                className={`inline-flex items-center rounded-md border px-2 py-0.5 font-medium transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-cyan ${
                   latestSnapshot.source === 'STATEMENT'
                     ? 'border-refund/40 bg-refund/10 text-refund'
                     : 'border-accent-cyan/40 bg-accent-cyan/10 text-accent-cyan'
@@ -317,7 +371,7 @@ function SingleAccountBalanceHeader({
               >
                 {latestSnapshot.source === 'STATEMENT' ? 'Statement' : 'Manual'}{' '}
                 snapshot · {formatDate(latestSnapshot.asOfDate)}
-              </span>
+              </button>
               <span className="tabular-nums text-text-primary">
                 {formatCurrency(latestSnapshot.balance)}
               </span>
@@ -331,79 +385,76 @@ function SingleAccountBalanceHeader({
                 )}
             </>
           ) : (
-            <span className="text-text-muted">No balance snapshot yet</span>
+            <button
+              type="button"
+              onClick={() => onOpenSnapshots(account)}
+              className="text-text-muted transition-colors hover:text-accent-cyan focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-cyan"
+            >
+              No balance snapshot yet
+            </button>
           )}
         </div>
       )}
 
-      {hasUntrackedDifference && (
-        <div
-          role="status"
-          className="flex flex-wrap items-start gap-2.5 rounded-xl border border-saving/40 bg-saving/10 px-4 py-3 text-sm text-saving"
-        >
-          <AlertTriangle
-            className="mt-0.5 h-4 w-4 shrink-0"
-            aria-hidden="true"
-          />
-          <p className="leading-relaxed">
-            <span className="font-medium">Reconciliation difference: </span>
-            <span className="font-semibold tabular-nums">
-              {formatCurrency(untrackedDifference)}
-            </span>
-            <span className="text-text-secondary">
-              {' '}
-              gap between your recorded snapshot and tracked transactions up to{' '}
-              {latestSnapshot ? formatDate(latestSnapshot.asOfDate) : 'snapshot date'}
-              {balance?.trackedTotalUpToSnapshot !== null &&
-                balance?.trackedTotalUpToSnapshot !== undefined && (
-                  <>
-                    {' '}
-                    (tracked total:{' '}
-                    <span className="tabular-nums">
-                      {formatCurrency(balance.trackedTotalUpToSnapshot)}
-                    </span>
-                    )
-                  </>
-                )}
-              .
-            </span>
-          </p>
-        </div>
-      )}
-
       {snapshotWarning && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-outflow/40 bg-outflow/10 px-4 py-3 text-sm text-outflow"
-        >
-          <div className="flex items-start gap-2">
-            <AlertTriangle
-              className="mt-0.5 h-4 w-4 shrink-0"
-              aria-hidden="true"
-            />
-            <span>{snapshotWarning}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onOpenSnapshots(account)}
-              className="rounded-lg border border-outflow/50 bg-canvas/40 px-2.5 py-1 text-xs font-medium text-text-primary transition-colors hover:bg-canvas/70"
-            >
-              Set Balance
-            </button>
-            {onDismissSnapshotWarning && (
-              <button
-                type="button"
-                onClick={onDismissSnapshotWarning}
-                aria-label="Dismiss balance warning"
-                className="rounded-lg p-1 text-outflow/80 transition-colors hover:bg-canvas/40 hover:text-outflow"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            )}
-          </div>
-        </div>
+        <SnapshotWarningBanner
+          warning={snapshotWarning}
+          showAccountPrefix={false}
+          onOpenDetails={() => onOpenSnapshots(account)}
+          onDismiss={onDismissSnapshotWarning}
+        />
       )}
     </section>
+  );
+}
+
+interface SnapshotWarningBannerProps {
+  warning: AccountSnapshotWarning;
+  showAccountPrefix: boolean;
+  onOpenDetails: () => void;
+  onDismiss: () => void;
+}
+
+function SnapshotWarningBanner({
+  warning,
+  showAccountPrefix,
+  onOpenDetails,
+  onDismiss,
+}: SnapshotWarningBannerProps) {
+  return (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-outflow/40 bg-outflow/10 px-4 py-3 text-sm text-outflow"
+    >
+      <div className="flex items-start gap-2">
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        <span>
+          {showAccountPrefix && (
+            <span className="font-semibold">
+              {warning.accountName} ({ACCOUNT_TYPE_LABELS[warning.accountType]}
+              ):{' '}
+            </span>
+          )}
+          {warning.message}
+        </span>
+      </div>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onOpenDetails}
+          className="rounded-lg border border-outflow/50 bg-canvas/40 px-2.5 py-1 text-xs font-medium text-text-primary transition-colors hover:bg-canvas/70"
+        >
+          Balance Details
+        </button>
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Dismiss balance warning"
+          className="rounded-lg p-1 text-outflow/80 transition-colors hover:bg-canvas/40 hover:text-outflow"
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
   );
 }

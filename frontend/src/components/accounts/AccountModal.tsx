@@ -12,15 +12,25 @@ import type { AccountResponse, AccountType } from '../../api/types';
 import { parseAmountInput } from '../../lib/format';
 import { queryKeys } from '../../lib/queryKeys';
 import { Modal } from '../ui/Modal';
-import { ACCOUNT_TYPE_OPTIONS, getTodayIsoDate } from './accountMeta';
+import {
+  ACCOUNT_TYPE_OPTIONS,
+  getTodayIsoDate,
+  normalizeAccountGroupKey,
+  type AccountSnapshotWarning,
+} from './accountMeta';
 
 export interface AccountModalProps {
   open: boolean;
   account: AccountResponse | null;
   initialConfirmDelete?: boolean;
   isFirstAccount?: boolean;
+  prefilledGroupName?: string | null;
+  existingGroupTypes?: readonly AccountType[];
   onClose: () => void;
-  onAccountCreated: (account: AccountResponse, snapshotWarning?: string) => void;
+  onAccountsCreated: (
+    accounts: AccountResponse[],
+    snapshotWarnings: AccountSnapshotWarning[],
+  ) => void;
   onAccountUpdated: (account: AccountResponse) => void;
   onAccountDeleted: (accountId: number) => void;
 }
@@ -30,8 +40,10 @@ export function AccountModal({
   account,
   initialConfirmDelete = false,
   isFirstAccount = false,
+  prefilledGroupName = null,
+  existingGroupTypes = [],
   onClose,
-  onAccountCreated,
+  onAccountsCreated,
   onAccountUpdated,
   onAccountDeleted,
 }: AccountModalProps) {
@@ -40,12 +52,16 @@ export function AccountModal({
   const isEditing = account !== null;
   const title = isEditing
     ? 'Edit Account'
-    : isFirstAccount
-      ? 'Create First Account'
-      : 'Add Account';
+    : prefilledGroupName
+      ? 'Add Account Type'
+      : isFirstAccount
+        ? 'Create First Account'
+        : 'Add Account';
   const description = isEditing
     ? 'Update account details or delete this account.'
-    : 'Register a checking, savings, or credit card account.';
+    : prefilledGroupName
+      ? `Add one or more account types under ${prefilledGroupName}.`
+      : 'Register one or more account types under the same name.';
 
   return (
     <Modal
@@ -56,12 +72,14 @@ export function AccountModal({
       closeDisabled={isBusy}
     >
       <AccountModalForm
-        key={account?.id ?? 'new'}
+        key={`${account?.id ?? 'new'}-${prefilledGroupName ?? ''}`}
         account={account}
         initialConfirmDelete={initialConfirmDelete}
+        prefilledGroupName={prefilledGroupName}
+        existingGroupTypes={existingGroupTypes}
         onBusyChange={setIsBusy}
         onClose={onClose}
-        onAccountCreated={onAccountCreated}
+        onAccountsCreated={onAccountsCreated}
         onAccountUpdated={onAccountUpdated}
         onAccountDeleted={onAccountDeleted}
       />
@@ -72,9 +90,14 @@ export function AccountModal({
 interface AccountModalFormProps {
   account: AccountResponse | null;
   initialConfirmDelete: boolean;
+  prefilledGroupName: string | null;
+  existingGroupTypes: readonly AccountType[];
   onBusyChange: (busy: boolean) => void;
   onClose: () => void;
-  onAccountCreated: (account: AccountResponse, snapshotWarning?: string) => void;
+  onAccountsCreated: (
+    accounts: AccountResponse[],
+    snapshotWarnings: AccountSnapshotWarning[],
+  ) => void;
   onAccountUpdated: (account: AccountResponse) => void;
   onAccountDeleted: (accountId: number) => void;
 }
@@ -82,20 +105,35 @@ interface AccountModalFormProps {
 function AccountModalForm({
   account,
   initialConfirmDelete,
+  prefilledGroupName,
+  existingGroupTypes,
   onBusyChange,
   onClose,
-  onAccountCreated,
+  onAccountsCreated,
   onAccountUpdated,
   onAccountDeleted,
 }: AccountModalFormProps) {
   const queryClient = useQueryClient();
   const isEditing = account !== null;
 
-  const [name, setName] = useState(account?.name ?? '');
-  const [institution, setInstitution] = useState(account?.institution ?? '');
-  const [type, setType] = useState<AccountType>(account?.type ?? 'CHECKING');
-  const [initialBalance, setInitialBalance] = useState('');
+  const [name, setName] = useState(account?.name ?? prefilledGroupName ?? '');
+  const [editType, setEditType] = useState<AccountType>(
+    account?.type ?? 'CHECKING',
+  );
+  const [selectedTypes, setSelectedTypes] = useState<AccountType[]>(() =>
+    prefilledGroupName ? [] : ['CHECKING'],
+  );
+  const [initialBalances, setInitialBalances] = useState<
+    Record<AccountType, string>
+  >({
+    CHECKING: '',
+    SAVINGS: '',
+    CREDIT_CARD: '',
+  });
   const [asOfDate, setAsOfDate] = useState(getTodayIsoDate);
+  const [createdTypesInSession, setCreatedTypesInSession] = useState<string[]>(
+    [],
+  );
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -103,13 +141,43 @@ function AccountModalForm({
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
+  const currentGroupKey = normalizeAccountGroupKey(name);
+  const matchesPrefilledGroup =
+    prefilledGroupName !== null &&
+    currentGroupKey === normalizeAccountGroupKey(prefilledGroupName);
+
+  function getSessionTypeKey(groupKey: string, type: AccountType): string {
+    return `${groupKey}:${type}`;
+  }
+
+  function isCreatedInSession(type: AccountType): boolean {
+    return createdTypesInSession.includes(
+      getSessionTypeKey(currentGroupKey, type),
+    );
+  }
+
+  function isTypeDisabled(type: AccountType): boolean {
+    if (isCreatedInSession(type)) {
+      return true;
+    }
+    return matchesPrefilledGroup && existingGroupTypes.includes(type);
+  }
+
+  function toggleType(type: AccountType) {
+    if (isTypeDisabled(type)) {
+      return;
+    }
+    setSelectedTypes((prev) =>
+      prev.includes(type) ? prev.filter((item) => item !== type) : [...prev, type],
+    );
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFormError(null);
     setFieldErrors({});
 
     const trimmedName = name.trim();
-    const trimmedInstitution = institution.trim();
     const nextFieldErrors: Record<string, string> = {};
 
     if (!trimmedName) {
@@ -118,39 +186,18 @@ function AccountModalForm({
       nextFieldErrors.name = 'Must be at most 100 characters.';
     }
 
-    if (!trimmedInstitution) {
-      nextFieldErrors.institution = 'Institution is required.';
-    } else if (trimmedInstitution.length > 50) {
-      nextFieldErrors.institution = 'Must be at most 50 characters.';
-    }
-
-    let parsedInitialBalance: number | null = null;
-    if (!isEditing && initialBalance.trim().length > 0) {
-      parsedInitialBalance = parseAmountInput(initialBalance, {
-        allowNegative: true,
-        allowZero: true,
-      });
-      if (parsedInitialBalance === null) {
-        nextFieldErrors.balance =
-          'Enter a valid amount (e.g., 1234,56 or -250.00).';
+    if (isEditing && account) {
+      if (Object.keys(nextFieldErrors).length > 0) {
+        setFieldErrors(nextFieldErrors);
+        return;
       }
-      if (!asOfDate) {
-        nextFieldErrors.asOfDate = 'Balance date is required.';
-      }
-    }
 
-    if (Object.keys(nextFieldErrors).length > 0) {
-      setFieldErrors(nextFieldErrors);
-      return;
-    }
-
-    setIsSubmitting(true);
-    try {
-      if (isEditing && account) {
+      setIsSubmitting(true);
+      try {
         const updated = await updateAccount(account.id, {
           name: trimmedName,
-          institution: trimmedInstitution,
-          type,
+          institution: account.institution,
+          type: editType,
         });
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: queryKeys.accounts.all }),
@@ -160,57 +207,154 @@ function AccountModalForm({
         ]);
         onAccountUpdated(updated);
         onClose();
+      } catch (error) {
+        if (error instanceof ApiError) {
+          setFormError(error.detail);
+          if (error.fieldErrors) {
+            setFieldErrors(error.fieldErrors);
+          }
+        } else {
+          setFormError(
+            error instanceof Error ? error.message : 'Unable to save account.',
+          );
+        }
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
+
+    const typesToCreate = ACCOUNT_TYPE_OPTIONS.map((opt) => opt.value).filter(
+      (type) => selectedTypes.includes(type) && !isTypeDisabled(type),
+    );
+
+    if (typesToCreate.length === 0) {
+      nextFieldErrors.types = 'Select at least one account type.';
+    }
+
+    const parsedBalances: Partial<Record<AccountType, number>> = {};
+    let hasAnyBalance = false;
+
+    for (const type of typesToCreate) {
+      const raw = initialBalances[type].trim();
+      if (raw.length === 0) {
+        continue;
+      }
+      hasAnyBalance = true;
+      const parsed = parseAmountInput(raw, {
+        allowNegative: true,
+        allowZero: true,
+      });
+      if (parsed === null) {
+        nextFieldErrors[`balance_${type}`] =
+          'Enter a valid amount (e.g., 1234,56 or -250.00).';
+      } else {
+        parsedBalances[type] = parsed;
+      }
+    }
+
+    if (hasAnyBalance && !asOfDate) {
+      nextFieldErrors.asOfDate = 'Balance date is required.';
+    }
+
+    if (Object.keys(nextFieldErrors).length > 0) {
+      setFieldErrors(nextFieldErrors);
+      return;
+    }
+
+    setIsSubmitting(true);
+    const createdAccounts: AccountResponse[] = [];
+    const snapshotWarnings: AccountSnapshotWarning[] = [];
+    const failedMessages: string[] = [];
+
+    try {
+      for (const type of typesToCreate) {
+        const optionLabel =
+          ACCOUNT_TYPE_OPTIONS.find((opt) => opt.value === type)?.label ?? type;
+        try {
+          const created = await createAccount({
+            name: trimmedName,
+            institution: null,
+            type,
+          });
+          createdAccounts.push(created);
+
+          const initialBalance = parsedBalances[type];
+          if (initialBalance !== undefined) {
+            try {
+              await upsertManualBalanceSnapshot(created.id, {
+                balance: initialBalance,
+                asOfDate,
+              });
+              await Promise.all([
+                queryClient.invalidateQueries({
+                  queryKey: queryKeys.balances.byAccount(created.id),
+                }),
+                queryClient.invalidateQueries({
+                  queryKey: queryKeys.snapshots.byAccount(created.id),
+                }),
+              ]);
+            } catch (snapshotError) {
+              const reason =
+                snapshotError instanceof Error
+                  ? snapshotError.message
+                  : 'Unknown error';
+              snapshotWarnings.push({
+                accountId: created.id,
+                accountName: created.name,
+                accountType: created.type,
+                message: `Account created, but the starting balance could not be saved (${reason}). Use Balance Details to try again.`,
+              });
+            }
+          }
+        } catch (error) {
+          if (error instanceof ApiError) {
+            failedMessages.push(`${optionLabel}: ${error.detail}`);
+            if (error.fieldErrors && typesToCreate.length === 1) {
+              setFieldErrors(error.fieldErrors);
+            }
+          } else {
+            const reason =
+              error instanceof Error
+                ? error.message
+                : 'Unable to create account.';
+            failedMessages.push(`${optionLabel}: ${reason}`);
+          }
+        }
+      }
+
+      if (createdAccounts.length > 0) {
+        await queryClient.invalidateQueries({
+          queryKey: queryKeys.accounts.all,
+        });
+        onAccountsCreated(createdAccounts, snapshotWarnings);
+      }
+
+      if (failedMessages.length === 0) {
+        onClose();
         return;
       }
 
-      const created = await createAccount({
-        name: trimmedName,
-        institution: trimmedInstitution,
-        type,
-      });
-      await queryClient.invalidateQueries({ queryKey: queryKeys.accounts.all });
-
-      if (parsedInitialBalance !== null) {
-        try {
-          await upsertManualBalanceSnapshot(created.id, {
-            balance: parsedInitialBalance,
-            asOfDate,
-          });
-          await Promise.all([
-            queryClient.invalidateQueries({
-              queryKey: queryKeys.balances.byAccount(created.id),
-            }),
-            queryClient.invalidateQueries({
-              queryKey: queryKeys.snapshots.byAccount(created.id),
-            }),
-          ]);
-          onAccountCreated(created);
-        } catch (snapshotError) {
-          const reason =
-            snapshotError instanceof Error
-              ? snapshotError.message
-              : 'Unknown error';
-          onAccountCreated(
-            created,
-            `Account created, but the starting balance could not be saved (${reason}). Use Set Balance to try again.`,
-          );
-        }
-      } else {
-        onAccountCreated(created);
-      }
-
-      onClose();
-    } catch (error) {
-      if (error instanceof ApiError) {
-        setFormError(error.detail);
-        if (error.fieldErrors) {
-          setFieldErrors(error.fieldErrors);
-        }
-      } else {
-        setFormError(
-          error instanceof Error ? error.message : 'Unable to save account.',
+      const newlyCreatedTypes = createdAccounts.map((item) => item.type);
+      if (newlyCreatedTypes.length > 0) {
+        const newlyCreatedKeys = createdAccounts.map((item) =>
+          getSessionTypeKey(normalizeAccountGroupKey(item.name), item.type),
+        );
+        setCreatedTypesInSession((prev) => [
+          ...new Set([...prev, ...newlyCreatedKeys]),
+        ]);
+        setSelectedTypes((prev) =>
+          prev.filter((type) => !newlyCreatedTypes.includes(type)),
         );
       }
+
+      const summaryPrefix =
+        createdAccounts.length > 0
+          ? `Created ${createdAccounts.length} ${
+              createdAccounts.length === 1 ? 'account' : 'accounts'
+            }, but failed for: `
+          : '';
+      setFormError(`${summaryPrefix}${failedMessages.join(' | ')}`);
     } finally {
       setIsSubmitting(false);
     }
@@ -252,6 +396,9 @@ function AccountModalForm({
   }
 
   const busy = isSubmitting || isDeleting;
+  const activeSelectedTypes = ACCOUNT_TYPE_OPTIONS.map(
+    (opt) => opt.value,
+  ).filter((type) => selectedTypes.includes(type) && !isTypeDisabled(type));
 
   useEffect(() => {
     onBusyChange(busy);
@@ -262,6 +409,14 @@ function AccountModalForm({
       onBusyChange(false);
     };
   }, [onBusyChange]);
+
+  const submitLabel = isSubmitting
+    ? 'Saving...'
+    : isEditing
+      ? 'Save Changes'
+      : activeSelectedTypes.length > 1
+        ? `Create ${activeSelectedTypes.length} Accounts`
+        : 'Create Account';
 
   return (
     <div className="space-y-6">
@@ -292,7 +447,7 @@ function AccountModalForm({
             value={name}
             onChange={(event) => setName(event.target.value)}
             maxLength={100}
-            placeholder="e.g., Main Checking"
+            placeholder="e.g., Nubank, Mercado Pago, Wallet"
             disabled={busy}
             className="mt-1.5 w-full rounded-xl border border-border-subtle bg-canvas px-3.5 py-2.5 text-sm text-text-primary placeholder:text-text-muted focus:border-accent-cyan focus:outline-none disabled:opacity-60"
           />
@@ -301,111 +456,163 @@ function AccountModalForm({
           )}
         </div>
 
-        <div>
-          <label
-            htmlFor="account-institution"
-            className="block text-sm font-medium text-text-primary"
-          >
-            Institution
-          </label>
-          <input
-            id="account-institution"
-            type="text"
-            value={institution}
-            onChange={(event) => setInstitution(event.target.value)}
-            maxLength={50}
-            placeholder="e.g., Nubank, Mercado Pago"
-            disabled={busy}
-            className="mt-1.5 w-full rounded-xl border border-border-subtle bg-canvas px-3.5 py-2.5 text-sm text-text-primary placeholder:text-text-muted focus:border-accent-cyan focus:outline-none disabled:opacity-60"
-          />
-          {fieldErrors.institution && (
-            <p className="mt-1 text-xs text-outflow">
-              {fieldErrors.institution}
-            </p>
-          )}
-        </div>
+        {isEditing ? (
+          <div>
+            <label
+              htmlFor="account-type"
+              className="block text-sm font-medium text-text-primary"
+            >
+              Account Type
+            </label>
+            <select
+              id="account-type"
+              value={editType}
+              onChange={(event) =>
+                setEditType(event.target.value as AccountType)
+              }
+              disabled={busy}
+              className="mt-1.5 w-full rounded-xl border border-border-subtle bg-canvas px-3.5 py-2.5 text-sm text-text-primary focus:border-accent-cyan focus:outline-none disabled:opacity-60"
+            >
+              {ACCOUNT_TYPE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            {fieldErrors.type && (
+              <p className="mt-1 text-xs text-outflow">{fieldErrors.type}</p>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium text-text-primary">
+                Account Types
+              </legend>
+              <div className="grid gap-2 sm:grid-cols-3">
+                {ACCOUNT_TYPE_OPTIONS.map((option) => {
+                  const createdHere = isCreatedInSession(option.value);
+                  const alreadyExists =
+                    matchesPrefilledGroup &&
+                    existingGroupTypes.includes(option.value);
+                  const disabled = createdHere || alreadyExists || busy;
+                  const checked =
+                    selectedTypes.includes(option.value) &&
+                    !createdHere &&
+                    !alreadyExists;
 
-        <div>
-          <label
-            htmlFor="account-type"
-            className="block text-sm font-medium text-text-primary"
-          >
-            Account Type
-          </label>
-          <select
-            id="account-type"
-            value={type}
-            onChange={(event) => setType(event.target.value as AccountType)}
-            disabled={busy}
-            className="mt-1.5 w-full rounded-xl border border-border-subtle bg-canvas px-3.5 py-2.5 text-sm text-text-primary focus:border-accent-cyan focus:outline-none disabled:opacity-60"
-          >
-            {ACCOUNT_TYPE_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-          {fieldErrors.type && (
-            <p className="mt-1 text-xs text-outflow">{fieldErrors.type}</p>
-          )}
-        </div>
-
-        {!isEditing && (
-          <div className="space-y-3 rounded-xl border border-border-subtle bg-surface-elevated/60 p-4">
-            <p className="text-xs font-medium uppercase tracking-wide text-text-secondary">
-              Optional Starting Balance
-            </p>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label
-                  htmlFor="account-initial-balance"
-                  className="block text-sm font-medium text-text-primary"
-                >
-                  Initial Balance
-                </label>
-                <input
-                  id="account-initial-balance"
-                  type="text"
-                  inputMode="decimal"
-                  value={initialBalance}
-                  onChange={(event) => setInitialBalance(event.target.value)}
-                  placeholder="e.g., 1250,00 or -320,50"
-                  disabled={busy}
-                  className="mt-1.5 w-full rounded-xl border border-border-subtle bg-canvas px-3.5 py-2.5 text-sm tabular-nums text-text-primary placeholder:text-text-muted focus:border-accent-cyan focus:outline-none disabled:opacity-60"
-                />
-                {fieldErrors.balance && (
-                  <p className="mt-1 text-xs text-outflow">
-                    {fieldErrors.balance}
-                  </p>
-                )}
+                  return (
+                    <label
+                      key={option.value}
+                      className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2.5 text-sm transition-colors ${
+                        checked
+                          ? 'border-accent-cyan/60 bg-accent-cyan/15 text-text-primary'
+                          : 'border-border-subtle bg-canvas text-text-secondary hover:border-border-subtle hover:text-text-primary'
+                      } ${disabled ? 'cursor-not-allowed opacity-55' : ''}`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={disabled}
+                        onChange={() => toggleType(option.value)}
+                        className="h-4 w-4 accent-accent-cyan"
+                      />
+                      <span className="truncate font-medium">
+                        {option.label}
+                      </span>
+                      {(createdHere || alreadyExists) && (
+                        <span className="ml-auto rounded bg-surface-elevated px-1.5 py-0.5 text-[10px] font-medium text-text-muted">
+                          {createdHere ? 'Created' : 'Added'}
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
               </div>
+              {fieldErrors.types && (
+                <p className="text-xs text-outflow">{fieldErrors.types}</p>
+              )}
+            </fieldset>
 
-              <div>
-                <label
-                  htmlFor="account-initial-date"
-                  className="block text-sm font-medium text-text-primary"
-                >
-                  As of Date
-                </label>
-                <input
-                  id="account-initial-date"
-                  type="date"
-                  value={asOfDate}
-                  onChange={(event) => setAsOfDate(event.target.value)}
-                  disabled={busy}
-                  className="mt-1.5 w-full rounded-xl border border-border-subtle bg-canvas px-3.5 py-2.5 text-sm text-text-primary focus:border-accent-cyan focus:outline-none disabled:opacity-60"
-                />
-                {fieldErrors.asOfDate && (
-                  <p className="mt-1 text-xs text-outflow">
-                    {fieldErrors.asOfDate}
-                  </p>
-                )}
+            {activeSelectedTypes.length > 0 && (
+              <div className="space-y-3 rounded-xl border border-border-subtle bg-surface-elevated/60 p-4">
+                <p className="text-xs font-medium uppercase tracking-wide text-text-secondary">
+                  Optional Starting Balances
+                </p>
+
+                <div className="space-y-3">
+                  {activeSelectedTypes.map((type) => {
+                    const optionLabel =
+                      ACCOUNT_TYPE_OPTIONS.find((opt) => opt.value === type)
+                        ?.label ?? type;
+                    const inputId = `account-initial-balance-${type.toLowerCase()}`;
+                    const errorKey = `balance_${type}`;
+
+                    return (
+                      <div key={type}>
+                        <label
+                          htmlFor={inputId}
+                          className="block text-sm font-medium text-text-primary"
+                        >
+                          {optionLabel} Initial Balance
+                        </label>
+                        <input
+                          id={inputId}
+                          type="text"
+                          inputMode="decimal"
+                          value={initialBalances[type]}
+                          onChange={(event) =>
+                            setInitialBalances((prev) => ({
+                              ...prev,
+                              [type]: event.target.value,
+                            }))
+                          }
+                          placeholder={
+                            type === 'CREDIT_CARD'
+                              ? 'e.g., -320,50'
+                              : 'e.g., 1250,00'
+                          }
+                          disabled={busy}
+                          className="mt-1.5 w-full rounded-xl border border-border-subtle bg-canvas px-3.5 py-2.5 text-sm tabular-nums text-text-primary placeholder:text-text-muted focus:border-accent-cyan focus:outline-none disabled:opacity-60"
+                        />
+                        {fieldErrors[errorKey] && (
+                          <p className="mt-1 text-xs text-outflow">
+                            {fieldErrors[errorKey]}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  <div>
+                    <label
+                      htmlFor="account-initial-date"
+                      className="block text-sm font-medium text-text-primary"
+                    >
+                      As of Date
+                    </label>
+                    <input
+                      id="account-initial-date"
+                      type="date"
+                      value={asOfDate}
+                      onChange={(event) => setAsOfDate(event.target.value)}
+                      disabled={busy}
+                      className="mt-1.5 w-full rounded-xl border border-border-subtle bg-canvas px-3.5 py-2.5 text-sm text-text-primary focus:border-accent-cyan focus:outline-none disabled:opacity-60"
+                    />
+                    {fieldErrors.asOfDate && (
+                      <p className="mt-1 text-xs text-outflow">
+                        {fieldErrors.asOfDate}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <p className="text-xs text-text-muted">
+                  Negative balances are allowed (for example, credit card debt
+                  or overdrafts).
+                </p>
               </div>
-            </div>
-            <p className="text-xs text-text-muted">
-              Negative balances are allowed (for example, credit card debt or
-              overdrafts).
-            </p>
+            )}
           </div>
         )}
 
@@ -423,11 +630,7 @@ function AccountModalForm({
             disabled={busy}
             className="rounded-xl border border-accent-cyan/50 bg-accent-cyan/20 px-4 py-2 text-sm font-semibold text-accent-cyan transition-colors hover:bg-accent-cyan/30 disabled:opacity-50"
           >
-            {isSubmitting
-              ? 'Saving...'
-              : isEditing
-                ? 'Save Changes'
-                : 'Create Account'}
+            {submitLabel}
           </button>
         </div>
       </form>

@@ -3,6 +3,7 @@ import { AlertTriangle, Trash2 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   deleteBalanceSnapshot,
+  getAccountBalance,
   listBalanceSnapshots,
   upsertManualBalanceSnapshot,
 } from '../../api/accounts';
@@ -11,7 +12,7 @@ import type { AccountResponse } from '../../api/types';
 import { formatCurrency, formatDate, parseAmountInput } from '../../lib/format';
 import { queryKeys } from '../../lib/queryKeys';
 import { Modal } from '../ui/Modal';
-import { getTodayIsoDate } from './accountMeta';
+import { ACCOUNT_TYPE_LABELS, getTodayIsoDate } from './accountMeta';
 
 export interface BalanceSnapshotModalProps {
   open: boolean;
@@ -33,8 +34,12 @@ export function BalanceSnapshotModal({
       open={open && account !== null}
       onClose={onClose}
       closeDisabled={isBusy}
-      title={account ? `Balance Snapshots — ${account.name}` : 'Balance Snapshots'}
-      description="Record a manual balance for a date or manage existing snapshots."
+      title={
+        account
+          ? `Balance Details — ${account.name} (${ACCOUNT_TYPE_LABELS[account.type]})`
+          : 'Balance Details'
+      }
+      description="Inspect how your current balance is calculated, record a manual snapshot, or manage existing snapshots."
     >
       {account && (
         <BalanceSnapshotContent
@@ -68,6 +73,11 @@ function BalanceSnapshotContent({
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+  const balanceQuery = useQuery({
+    queryKey: queryKeys.balances.byAccount(account.id),
+    queryFn: () => getAccountBalance(account.id),
+  });
 
   const snapshotsQuery = useQuery({
     queryKey: queryKeys.snapshots.byAccount(account.id),
@@ -153,6 +163,8 @@ function BalanceSnapshotContent({
     }
   }
 
+  const balance = balanceQuery.data;
+  const latestSnapshot = balance?.latestSnapshot ?? null;
   const snapshots = snapshotsQuery.data ?? [];
   const busy = isSubmitting || deletingId !== null;
 
@@ -167,7 +179,7 @@ function BalanceSnapshotContent({
   }, [onBusyChange]);
 
   return (
-    <div className="space-y-6">
+    <div className="max-h-[75vh] space-y-6 overflow-y-auto pr-1">
       {formError && (
         <div
           role="alert"
@@ -180,6 +192,106 @@ function BalanceSnapshotContent({
           <span>{formError}</span>
         </div>
       )}
+
+      <section
+        aria-label="Balance breakdown"
+        className="space-y-3 rounded-xl border border-border-subtle bg-surface-elevated/60 p-4"
+      >
+        <h3 className="text-xs font-medium uppercase tracking-wide text-text-secondary">
+          Balance Breakdown
+        </h3>
+
+        {balanceQuery.isPending ? (
+          <div
+            aria-label="Loading balance breakdown"
+            className="h-28 animate-pulse rounded-lg bg-canvas/50"
+          />
+        ) : balanceQuery.isError ? (
+          <p role="alert" className="text-sm text-outflow">
+            Failed to load balance breakdown:{' '}
+            {balanceQuery.error instanceof Error
+              ? balanceQuery.error.message
+              : 'Unexpected error'}
+          </p>
+        ) : balance ? (
+          <dl className="space-y-2.5 text-sm">
+            <div className="flex items-center justify-between gap-4 border-b border-border-subtle pb-2.5">
+              <dt className="font-medium text-text-primary">
+                Estimated Current Balance
+              </dt>
+              <dd
+                className={`text-base font-semibold tabular-nums ${
+                  balance.estimatedCurrentBalance < 0
+                    ? 'text-outflow'
+                    : 'text-accent-cyan'
+                }`}
+              >
+                {formatCurrency(balance.estimatedCurrentBalance)}
+              </dd>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <dt className="text-text-secondary">Latest Snapshot</dt>
+              <dd className="flex flex-wrap items-center gap-2 text-right tabular-nums text-text-primary">
+                {latestSnapshot ? (
+                  <>
+                    <span
+                      className={`rounded-md border px-1.5 py-0.5 text-[11px] font-medium ${
+                        latestSnapshot.source === 'STATEMENT'
+                          ? 'border-refund/40 bg-refund/10 text-refund'
+                          : 'border-accent-cyan/40 bg-accent-cyan/10 text-accent-cyan'
+                      }`}
+                    >
+                      {latestSnapshot.source === 'STATEMENT'
+                        ? 'Statement'
+                        : 'Manual'}
+                    </span>
+                    <span className="text-xs text-text-muted">
+                      {formatDate(latestSnapshot.asOfDate)}
+                    </span>
+                    <span>{formatCurrency(latestSnapshot.balance)}</span>
+                  </>
+                ) : (
+                  <span className="text-text-muted">None recorded</span>
+                )}
+              </dd>
+            </div>
+
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-text-secondary">
+                Tracked Transactions up to Snapshot
+              </dt>
+              <dd className="tabular-nums text-text-primary">
+                {balance.trackedTotalUpToSnapshot !== null
+                  ? formatCurrency(balance.trackedTotalUpToSnapshot)
+                  : '—'}
+              </dd>
+            </div>
+
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-text-secondary">
+                Opening / Untracked Difference
+              </dt>
+              <dd className="tabular-nums text-text-primary">
+                {balance.untrackedDifference !== null
+                  ? formatCurrency(balance.untrackedDifference)
+                  : '—'}
+              </dd>
+            </div>
+
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-text-secondary">Delta Since Snapshot</dt>
+              <dd className="tabular-nums text-text-primary">
+                {balance.trackedDeltaAfterSnapshot !== null
+                  ? `${balance.trackedDeltaAfterSnapshot > 0 ? '+' : ''}${formatCurrency(
+                      balance.trackedDeltaAfterSnapshot,
+                    )}`
+                  : '—'}
+              </dd>
+            </div>
+          </dl>
+        ) : null}
+      </section>
 
       <form
         onSubmit={handleSubmit}

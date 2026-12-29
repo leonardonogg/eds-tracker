@@ -25,7 +25,7 @@ export type QueryParamValue =
   | string
   | number
   | boolean
-  | readonly string[]
+  | readonly (string | number)[]
   | null
   | undefined;
 
@@ -45,7 +45,7 @@ export function buildQueryString(
     if (Array.isArray(value)) {
       for (const item of value) {
         if (item !== '') {
-          searchParams.append(key, item);
+          searchParams.append(key, String(item));
         }
       }
       continue;
