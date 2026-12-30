@@ -5,6 +5,9 @@ import java.time.LocalDate;
 import java.util.List;
 
 import com.edstracker.common.dto.PageResponse;
+import com.edstracker.transaction.dto.BulkDeleteTransactionsRequest;
+import com.edstracker.transaction.dto.BulkOperationResponse;
+import com.edstracker.transaction.dto.BulkUpdateCategoryRequest;
 import com.edstracker.transaction.dto.TransactionFilter;
 import com.edstracker.transaction.dto.TransactionRequest;
 import com.edstracker.transaction.dto.TransactionResponse;
@@ -20,6 +23,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -124,6 +128,16 @@ public class TransactionController {
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	public void delete(@PathVariable Long id) {
 		transactionService.delete(id);
+	}
+
+	@PatchMapping("/bulk-category")
+	public BulkOperationResponse bulkUpdateCategory(@Valid @RequestBody BulkUpdateCategoryRequest request) {
+		return transactionService.bulkUpdateCategory(request);
+	}
+
+	@PostMapping("/bulk-delete")
+	public BulkOperationResponse bulkDelete(@Valid @RequestBody BulkDeleteTransactionsRequest request) {
+		return transactionService.bulkDelete(request);
 	}
 
 }

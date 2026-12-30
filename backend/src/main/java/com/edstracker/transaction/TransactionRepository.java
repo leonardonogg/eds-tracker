@@ -6,6 +6,7 @@ import java.util.Collection;
 import java.util.Optional;
 import java.util.Set;
 
+import com.edstracker.category.Category;
 import org.jspecify.annotations.Nullable;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -13,6 +14,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -86,5 +88,21 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long>,
 			@Param("accountId") Long accountId,
 			@Param("asOfDate") LocalDate asOfDate
 	);
+
+	@Modifying(clearAutomatically = true, flushAutomatically = true)
+	@Query("""
+			UPDATE Transaction t
+			SET t.category = :category,
+			    t.updatedAt = CURRENT_TIMESTAMP
+			WHERE t.id IN :ids
+			""")
+	int updateCategoryByIdIn(
+			@Param("category") @Nullable Category category,
+			@Param("ids") Collection<Long> ids
+	);
+
+	@Modifying(clearAutomatically = true, flushAutomatically = true)
+	@Query("DELETE FROM Transaction t WHERE t.id IN :ids")
+	int deleteByIdIn(@Param("ids") Collection<Long> ids);
 
 }

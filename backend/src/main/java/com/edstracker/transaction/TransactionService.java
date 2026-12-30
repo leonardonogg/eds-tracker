@@ -3,6 +3,7 @@ package com.edstracker.transaction;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -13,6 +14,9 @@ import com.edstracker.category.CategoryRepository;
 import com.edstracker.common.dto.PageResponse;
 import com.edstracker.common.exception.BadRequestException;
 import com.edstracker.common.exception.ResourceNotFoundException;
+import com.edstracker.transaction.dto.BulkDeleteTransactionsRequest;
+import com.edstracker.transaction.dto.BulkOperationResponse;
+import com.edstracker.transaction.dto.BulkUpdateCategoryRequest;
 import com.edstracker.transaction.dto.TransactionFilter;
 import com.edstracker.transaction.dto.TransactionRequest;
 import com.edstracker.transaction.dto.TransactionResponse;
@@ -127,6 +131,27 @@ public class TransactionService {
 		Transaction transaction = transactionRepository.findById(id)
 				.orElseThrow(() -> new ResourceNotFoundException("Transaction " + id + " not found"));
 		transactionRepository.delete(transaction);
+	}
+
+	@Transactional
+	public BulkOperationResponse bulkUpdateCategory(BulkUpdateCategoryRequest request) {
+		Set<Long> uniqueIds = new LinkedHashSet<>(request.ids());
+		Category category = findCategoryOrNull(request.categoryId());
+		int affectedCount = transactionRepository.updateCategoryByIdIn(category, uniqueIds);
+		if (affectedCount != uniqueIds.size()) {
+			throw new ResourceNotFoundException("One or more transactions were not found");
+		}
+		return new BulkOperationResponse(affectedCount);
+	}
+
+	@Transactional
+	public BulkOperationResponse bulkDelete(BulkDeleteTransactionsRequest request) {
+		Set<Long> uniqueIds = new LinkedHashSet<>(request.ids());
+		int affectedCount = transactionRepository.deleteByIdIn(uniqueIds);
+		if (affectedCount != uniqueIds.size()) {
+			throw new ResourceNotFoundException("One or more transactions were not found");
+		}
+		return new BulkOperationResponse(affectedCount);
 	}
 
 	private void validateFilter(TransactionFilter filter) {
