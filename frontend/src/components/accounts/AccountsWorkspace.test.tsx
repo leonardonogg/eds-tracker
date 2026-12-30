@@ -234,7 +234,7 @@ describe('AccountsWorkspace', () => {
     });
     expect(
       within(transactionsRegion).getByRole('button', { name: /^Transaction$/i }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     expect(
       within(transactionsRegion).getByRole('button', { name: /^Import CSV$/i }),
     ).toBeDisabled();
