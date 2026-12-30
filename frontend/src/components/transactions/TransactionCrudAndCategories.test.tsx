@@ -203,8 +203,9 @@ describe('TransactionCrudAndCategories', () => {
     await user.click(screen.getByRole('button', { name: /^Transaction$/i }));
     const dialog = screen.getByRole('dialog', { name: /Add Transaction/i });
 
-    // Pre-selected to Credit Card (id: 2)
-    expect(within(dialog).getByLabelText(/^Account$/i)).toHaveValue('2');
+    // Pre-selected to Nubank -> Credit Card (id: 2)
+    expect(within(dialog).getByLabelText(/^Account$/i)).toHaveValue('nubank');
+    expect(within(dialog).getByLabelText(/^Account Type$/i)).toHaveValue('2');
 
     // EXPENSE locks to OUTFLOW
     const typeSelect = within(dialog).getByLabelText(/^Type$/i);
@@ -368,12 +369,15 @@ describe('TransactionCrudAndCategories', () => {
     renderApp();
     await screen.findByText('Cyber Ramen');
 
-    // Imported row with externalId != null disables account select
+    // Imported row with externalId != null disables both Account and Account Type selects
     await user.click(screen.getByRole('button', { name: /Edit Cyber Ramen/i }));
     const importedDialog = screen.getByRole('dialog', {
       name: /Edit Transaction/i,
     });
     expect(within(importedDialog).getByLabelText(/^Account$/i)).toBeDisabled();
+    expect(
+      within(importedDialog).getByLabelText(/^Account Type$/i),
+    ).toBeDisabled();
     expect(
       within(importedDialog).getByText(
         /Account cannot be changed for imported transactions/i,
@@ -383,16 +387,18 @@ describe('TransactionCrudAndCategories', () => {
       within(importedDialog).getByRole('button', { name: /^Cancel$/i }),
     );
 
-    // ID-less imported row allows changing select, then surfaces backend 400 ProblemDetail
+    // ID-less imported row allows changing Account Type, then surfaces backend 400 ProblemDetail
     await user.click(
       screen.getByRole('button', { name: /Edit ID-less Card Purchase/i }),
     );
     const idlessDialog = screen.getByRole('dialog', {
       name: /Edit Transaction/i,
     });
-    const accountSelect = within(idlessDialog).getByLabelText(/^Account$/i);
-    expect(accountSelect).toBeEnabled();
-    await user.selectOptions(accountSelect, '1');
+    const accountTypeSelect = within(idlessDialog).getByLabelText(
+      /^Account Type$/i,
+    );
+    expect(accountTypeSelect).toBeEnabled();
+    await user.selectOptions(accountTypeSelect, '1');
     await user.click(
       within(idlessDialog).getByRole('button', { name: /Save Changes/i }),
     );
@@ -996,5 +1002,75 @@ describe('TransactionCrudAndCategories', () => {
         .mock.calls.at(-1)?.[0];
       expect(lastCall?.page).toBe(0);
     });
+  });
+
+  it('splits account selection into Account and Account Type, preserves matching type across groups, pre-selects active group, and disables single-type groups', async () => {
+    const user = userEvent.setup();
+    const mpChecking: AccountResponse = {
+      id: 3,
+      name: 'Mercado Pago',
+      institution: null,
+      type: 'CHECKING',
+      createdAt: '2026-12-01T10:00:00Z',
+      updatedAt: '2026-12-01T10:00:00Z',
+    };
+    const mpCreditCard: AccountResponse = {
+      id: 4,
+      name: 'Mercado Pago',
+      institution: null,
+      type: 'CREDIT_CARD',
+      createdAt: '2026-12-01T10:00:00Z',
+      updatedAt: '2026-12-01T10:00:00Z',
+    };
+    const walletChecking: AccountResponse = {
+      id: 5,
+      name: 'Wallet',
+      institution: null,
+      type: 'CHECKING',
+      createdAt: '2026-12-01T10:00:00Z',
+      updatedAt: '2026-12-01T10:00:00Z',
+    };
+
+    vi.mocked(accountsApi.listAccounts).mockResolvedValue([
+      nubankChecking,
+      nubankCreditCard,
+      mpChecking,
+      mpCreditCard,
+      walletChecking,
+    ]);
+
+    renderApp();
+    await screen.findByText('Cyber Ramen');
+
+    // Open from Mercado Pago group "All" tab -> pre-selects Mercado Pago + Checking (id: 3)
+    const mainTablist = screen.getByRole('tablist', { name: /Accounts/i });
+    await user.click(
+      within(mainTablist).getByRole('tab', { name: /Mercado Pago/i }),
+    );
+    await user.click(screen.getByRole('button', { name: /^Transaction$/i }));
+
+    const dialog = screen.getByRole('dialog', { name: /Add Transaction/i });
+    const accountSelect = within(dialog).getByLabelText(/^Account$/i);
+    const typeSelect = within(dialog).getByLabelText(/^Account Type$/i);
+
+    expect(
+      within(accountSelect)
+        .getAllByRole('option')
+        .map((opt) => opt.textContent),
+    ).toEqual(['Nubank', 'Mercado Pago', 'Wallet']);
+    expect(accountSelect).toHaveValue('mercado pago');
+    expect(typeSelect).toHaveValue('3');
+    expect(typeSelect).toBeEnabled();
+
+    // Pick Credit Card (id: 4), then switch to Nubank -> preserves Credit Card (id: 2)
+    await user.selectOptions(typeSelect, '4');
+    await user.selectOptions(accountSelect, 'nubank');
+    expect(typeSelect).toHaveValue('2');
+    expect(typeSelect).toBeEnabled();
+
+    // Switch to single-type Wallet -> falls back to Checking (id: 5) and disables Account Type
+    await user.selectOptions(accountSelect, 'wallet');
+    expect(typeSelect).toHaveValue('5');
+    expect(typeSelect).toBeDisabled();
   });
 });

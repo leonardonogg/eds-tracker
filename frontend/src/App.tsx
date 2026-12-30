@@ -531,6 +531,7 @@ export function App() {
         accounts={accounts}
         categories={categories}
         defaultAccountId={selectedAccount?.id ?? null}
+        defaultGroupKey={activeGroup?.key ?? null}
         onClose={() => setTransactionModalState(CLOSED_TRANSACTION_MODAL)}
       />
 

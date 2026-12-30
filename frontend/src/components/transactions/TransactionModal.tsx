@@ -17,7 +17,12 @@ import type {
 } from '../../api/types';
 import { parseAmountInput } from '../../lib/format';
 import { queryKeys } from '../../lib/queryKeys';
-import { ACCOUNT_TYPE_LABELS, getTodayIsoDate } from '../accounts/accountMeta';
+import {
+  ACCOUNT_TYPE_LABELS,
+  getTodayIsoDate,
+  groupAccountsByName,
+  normalizeAccountGroupKey,
+} from '../accounts/accountMeta';
 import { Modal } from '../ui/Modal';
 import {
   TRANSACTION_DIRECTION_LABELS,
@@ -36,6 +41,7 @@ export interface TransactionModalProps {
   accounts: readonly AccountResponse[];
   categories: readonly CategoryResponse[];
   defaultAccountId: number | null;
+  defaultGroupKey?: string | null;
   onClose: () => void;
 }
 
@@ -46,6 +52,7 @@ export function TransactionModal({
   accounts,
   categories,
   defaultAccountId,
+  defaultGroupKey = null,
   onClose,
 }: TransactionModalProps) {
   const [isBusy, setIsBusy] = useState(false);
@@ -65,12 +72,13 @@ export function TransactionModal({
       closeDisabled={isBusy}
     >
       <TransactionModalForm
-        key={`${transaction?.id ?? 'new'}-${initialConfirmDelete ? 'delete' : 'edit'}-${defaultAccountId ?? 'none'}`}
+        key={`${transaction?.id ?? 'new'}-${initialConfirmDelete ? 'delete' : 'edit'}-${defaultAccountId ?? 'none'}-${defaultGroupKey ?? 'none'}`}
         transaction={transaction}
         initialConfirmDelete={initialConfirmDelete}
         accounts={accounts}
         categories={categories}
         defaultAccountId={defaultAccountId}
+        defaultGroupKey={defaultGroupKey}
         onBusyChange={setIsBusy}
         onClose={onClose}
       />
@@ -84,8 +92,23 @@ interface TransactionModalFormProps {
   accounts: readonly AccountResponse[];
   categories: readonly CategoryResponse[];
   defaultAccountId: number | null;
+  defaultGroupKey: string | null;
   onBusyChange: (busy: boolean) => void;
   onClose: () => void;
+}
+
+function getAccountTypeOptionLabel(
+  account: AccountResponse,
+  groupAccounts: readonly AccountResponse[],
+): string {
+  const baseLabel = ACCOUNT_TYPE_LABELS[account.type];
+  const hasDuplicateType = groupAccounts.some(
+    (other) => other.id !== account.id && other.type === account.type,
+  );
+  if (hasDuplicateType && account.institution) {
+    return `${baseLabel} — ${account.institution}`;
+  }
+  return baseLabel;
 }
 
 function TransactionModalForm({
@@ -94,12 +117,14 @@ function TransactionModalForm({
   accounts,
   categories,
   defaultAccountId,
+  defaultGroupKey,
   onBusyChange,
   onClose,
 }: TransactionModalFormProps) {
   const queryClient = useQueryClient();
   const isEditing = transaction !== null;
   const isAccountLocked = isEditing && transaction.externalId !== null;
+  const accountGroups = groupAccountsByName(accounts);
 
   const [accountId, setAccountId] = useState<string>(() => {
     if (transaction) {
@@ -108,7 +133,17 @@ function TransactionModalForm({
     if (defaultAccountId !== null) {
       return String(defaultAccountId);
     }
-    return accounts[0] ? String(accounts[0].id) : '';
+    if (defaultGroupKey) {
+      const matchedGroup = accountGroups.find(
+        (group) => group.key === defaultGroupKey,
+      );
+      if (matchedGroup?.accounts[0]) {
+        return String(matchedGroup.accounts[0].id);
+      }
+    }
+    return accountGroups[0]?.accounts[0]
+      ? String(accountGroups[0].accounts[0].id)
+      : '';
   });
   const [transactionDate, setTransactionDate] = useState<string>(
     () => transaction?.transactionDate ?? getTodayIsoDate(),
@@ -148,9 +183,36 @@ function TransactionModalForm({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   const allCategories = mergeAndSortCategories(categories, sessionCategories);
+  const selectedAccount =
+    accounts.find((account) => String(account.id) === accountId) ?? null;
+  const selectedGroupKey = selectedAccount
+    ? normalizeAccountGroupKey(selectedAccount.name)
+    : (accountGroups[0]?.key ?? '');
+  const selectedGroup =
+    accountGroups.find((group) => group.key === selectedGroupKey) ??
+    accountGroups[0] ??
+    null;
+  const groupAccounts = selectedGroup?.accounts ?? [];
   const lockedDirection = getLockedDirection(type);
   const effectiveDirection = lockedDirection ?? direction;
   const busy = isSubmitting || isDeleting || isCreatingCategory;
+
+  function handleAccountGroupChange(nextGroupKey: string) {
+    const nextGroup = accountGroups.find((group) => group.key === nextGroupKey);
+    if (!nextGroup || nextGroup.accounts.length === 0) {
+      setAccountId('');
+      return;
+    }
+
+    const matchingTypeAccount = selectedAccount
+      ? nextGroup.accounts.find(
+          (account) => account.type === selectedAccount.type,
+        )
+      : undefined;
+    setAccountId(
+      String((matchingTypeAccount ?? nextGroup.accounts[0]).id),
+    );
+  }
 
   useEffect(() => {
     onBusyChange(busy);
@@ -342,25 +404,53 @@ function TransactionModalForm({
 
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         <div>
-          <label
-            htmlFor="transaction-account"
-            className="block text-sm font-medium text-text-primary"
-          >
-            Account
-          </label>
-          <select
-            id="transaction-account"
-            value={accountId}
-            onChange={(event) => setAccountId(event.target.value)}
-            disabled={busy || isAccountLocked}
-            className="mt-1.5 w-full rounded-xl border border-border-subtle bg-canvas px-3.5 py-2.5 text-sm text-text-primary focus:border-accent-cyan focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {accounts.map((account) => (
-              <option key={account.id} value={String(account.id)}>
-                {account.name} ({ACCOUNT_TYPE_LABELS[account.type]})
-              </option>
-            ))}
-          </select>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="transaction-account-group"
+                className="block text-sm font-medium text-text-primary"
+              >
+                Account
+              </label>
+              <select
+                id="transaction-account-group"
+                value={selectedGroupKey}
+                onChange={(event) =>
+                  handleAccountGroupChange(event.target.value)
+                }
+                disabled={busy || isAccountLocked}
+                className="mt-1.5 w-full rounded-xl border border-border-subtle bg-canvas px-3.5 py-2.5 text-sm text-text-primary focus:border-accent-cyan focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {accountGroups.map((group) => (
+                  <option key={group.key} value={group.key}>
+                    {group.displayName}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="transaction-account-type"
+                className="block text-sm font-medium text-text-primary"
+              >
+                Account Type
+              </label>
+              <select
+                id="transaction-account-type"
+                value={accountId}
+                onChange={(event) => setAccountId(event.target.value)}
+                disabled={busy || isAccountLocked || groupAccounts.length <= 1}
+                className="mt-1.5 w-full rounded-xl border border-border-subtle bg-canvas px-3.5 py-2.5 text-sm text-text-primary focus:border-accent-cyan focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {groupAccounts.map((account) => (
+                  <option key={account.id} value={String(account.id)}>
+                    {getAccountTypeOptionLabel(account, groupAccounts)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
           {isAccountLocked && (
             <p className="mt-1 flex items-center gap-1 text-xs text-text-muted">
               <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
