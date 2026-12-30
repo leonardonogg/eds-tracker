@@ -44,8 +44,11 @@ public class AccountBalanceService {
 	}
 
 	@Transactional
-	public SnapshotUpsertResult upsertManualSnapshot(Long accountId, CreateBalanceSnapshotRequest request) {
-		return upsert(accountId, request.balance(), request.asOfDate(), BalanceSnapshotSource.MANUAL);
+	public SnapshotUpsertResult upsertSnapshot(Long accountId, CreateBalanceSnapshotRequest request) {
+		BalanceSnapshotSource resolvedSource = request.source() != null
+				? request.source()
+				: BalanceSnapshotSource.MANUAL;
+		return upsert(accountId, request.balance(), request.asOfDate(), resolvedSource);
 	}
 
 	@Transactional

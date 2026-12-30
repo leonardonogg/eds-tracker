@@ -68,6 +68,7 @@ export interface BalanceSnapshotResponse {
 export interface CreateBalanceSnapshotRequest {
   balance: number;
   asOfDate: string;
+  source?: BalanceSnapshotSource;
 }
 
 export interface AccountBalanceResponse {
@@ -145,6 +146,11 @@ export interface TransactionSummaryResponse {
   transactionCount: number;
 }
 
+export interface DetectedBalanceSnapshot {
+  balance: number;
+  asOfDate: string;
+}
+
 export interface ImportResponse {
   accountId: number;
   detectedFormat: StatementFormat;
@@ -152,6 +158,7 @@ export interface ImportResponse {
   importedCount: number;
   skippedDuplicatesCount: number;
   balanceSnapshotUpdated: boolean;
+  detectedBalanceSnapshot: DetectedBalanceSnapshot | null;
 }
 
 export interface BulkUpdateCategoryRequest {

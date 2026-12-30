@@ -26,10 +26,11 @@ public class ImportController {
 	@PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
 	public ImportResponse importStatement(
 			@RequestParam("accountId") Long accountId,
-			@RequestParam("file") MultipartFile file
+			@RequestParam("file") MultipartFile file,
+			@RequestParam(name = "applyBalanceSnapshot", defaultValue = "true") boolean applyBalanceSnapshot
 	) {
 		byte[] content = readBytes(file);
-		return importService.importStatement(accountId, content);
+		return importService.importStatement(accountId, content, applyBalanceSnapshot);
 	}
 
 	private byte[] readBytes(MultipartFile file) {

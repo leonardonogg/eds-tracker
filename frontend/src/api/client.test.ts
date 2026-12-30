@@ -79,7 +79,8 @@ describe('apiFetch', () => {
           totalRows: 5,
           importedCount: 4,
           skippedDuplicatesCount: 1,
-          balanceSnapshotUpdated: true,
+          balanceSnapshotUpdated: false,
+          detectedBalanceSnapshot: null,
         }),
         {
           status: 200,
@@ -91,9 +92,12 @@ describe('apiFetch', () => {
     const file = new File(['date,amount\n2026-12-01,10.00'], 'statement.csv', {
       type: 'text/csv',
     });
-    const response = await importStatement(3, file);
+    const response = await importStatement(3, file, {
+      applyBalanceSnapshot: false,
+    });
 
     expect(response.importedCount).toBe(4);
+    expect(response.detectedBalanceSnapshot).toBeNull();
     const [url, init] = fetchSpy.mock.calls[0];
     expect(url).toBe('/api/imports');
     expect(init?.method).toBe('POST');
@@ -101,6 +105,7 @@ describe('apiFetch', () => {
     const formData = init?.body as FormData;
     expect(formData.get('accountId')).toBe('3');
     expect(formData.get('file')).toBe(file);
+    expect(formData.get('applyBalanceSnapshot')).toBe('false');
 
     const headers = new Headers(init?.headers);
     expect(headers.get('Content-Type')).toBeNull();

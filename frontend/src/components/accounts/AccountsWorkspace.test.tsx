@@ -237,7 +237,7 @@ describe('AccountsWorkspace', () => {
     ).toBeEnabled();
     expect(
       within(transactionsRegion).getByRole('button', { name: /^Import CSV$/i }),
-    ).toBeDisabled();
+    ).toBeEnabled();
   });
 
   it('keeps the created account selected and warns with Balance Details trigger when the optional initial snapshot fails', async () => {

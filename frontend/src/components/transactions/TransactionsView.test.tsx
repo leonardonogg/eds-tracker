@@ -550,13 +550,13 @@ describe('TransactionsView', () => {
 
     await screen.findByText('Acme Corp Salary');
 
-    // Toolbar button states: + Transaction enabled, Import CSV disabled
+    // Toolbar button states: + Transaction and Import CSV enabled
     expect(
       screen.getByRole('button', { name: /^Transaction$/i }),
     ).toBeEnabled();
     expect(
       screen.getByRole('button', { name: /^Import CSV$/i }),
-    ).toBeDisabled();
+    ).toBeEnabled();
 
     // Formatted dates and semantic signed BRL amounts
     expect(screen.getByText('05/12/2026')).toBeInTheDocument();

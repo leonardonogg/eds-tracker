@@ -57,6 +57,7 @@ export interface TransactionsTableProps {
   onPageChange: (page: number) => void;
   onClearFilters: () => void;
   onCreateTransaction: () => void;
+  onImportCsv: () => void;
   onEditTransaction: (transaction: TransactionResponse) => void;
   onDeleteTransaction: (transaction: TransactionResponse) => void;
 }
@@ -98,6 +99,7 @@ export function TransactionsTable({
   onPageChange,
   onClearFilters,
   onCreateTransaction,
+  onImportCsv,
   onEditTransaction,
   onDeleteTransaction,
 }: TransactionsTableProps) {
@@ -265,9 +267,8 @@ export function TransactionsTable({
 
             <button
               type="button"
-              disabled
-              title="Available in an upcoming step"
-              className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-elevated px-3 py-1.5 text-xs font-medium text-text-secondary/70 opacity-60 sm:text-sm"
+              onClick={onImportCsv}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-elevated px-3 py-1.5 text-xs font-medium text-text-primary transition-colors hover:border-accent-cyan/50 hover:text-accent-cyan focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-cyan sm:text-sm"
             >
               <Upload className="h-4 w-4" aria-hidden="true" />
               <span>Import CSV</span>

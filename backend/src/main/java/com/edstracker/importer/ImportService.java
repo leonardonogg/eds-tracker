@@ -51,6 +51,11 @@ public class ImportService {
 
 	@Transactional
 	public ImportResponse importStatement(Long accountId, byte[] content) {
+		return importStatement(accountId, content, true);
+	}
+
+	@Transactional
+	public ImportResponse importStatement(Long accountId, byte[] content, boolean applyBalanceSnapshot) {
 		Account account = accountRepository.findById(accountId)
 				.orElseThrow(() -> new ResourceNotFoundException("Account " + accountId + " not found"));
 
@@ -106,14 +111,18 @@ public class ImportService {
 
 		boolean balanceSnapshotUpdated = false;
 		ParsedBalanceSnapshot snapshot = parsedStatement.balanceSnapshot();
+		ImportResponse.DetectedBalanceSnapshot detectedBalanceSnapshot = null;
 		if (snapshot != null) {
-			accountBalanceService.upsertSnapshot(
-					accountId,
-					snapshot.balance(),
-					snapshot.asOfDate(),
-					BalanceSnapshotSource.STATEMENT
-			);
-			balanceSnapshotUpdated = true;
+			detectedBalanceSnapshot = ImportResponse.DetectedBalanceSnapshot.from(snapshot);
+			if (applyBalanceSnapshot) {
+				accountBalanceService.upsertSnapshot(
+						accountId,
+						snapshot.balance(),
+						snapshot.asOfDate(),
+						BalanceSnapshotSource.STATEMENT
+				);
+				balanceSnapshotUpdated = true;
+			}
 		}
 
 		return new ImportResponse(
@@ -122,7 +131,8 @@ public class ImportService {
 				parsedTransactions.size(),
 				toInsert.size(),
 				skippedDuplicates,
-				balanceSnapshotUpdated
+				balanceSnapshotUpdated,
+				detectedBalanceSnapshot
 		);
 	}
 

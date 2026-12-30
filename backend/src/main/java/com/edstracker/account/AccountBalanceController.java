@@ -36,11 +36,11 @@ public class AccountBalanceController {
 	}
 
 	@PostMapping("/balance-snapshots")
-	public ResponseEntity<BalanceSnapshotResponse> upsertManualSnapshot(
+	public ResponseEntity<BalanceSnapshotResponse> upsertSnapshot(
 			@PathVariable Long id,
 			@Valid @RequestBody CreateBalanceSnapshotRequest request
 	) {
-		SnapshotUpsertResult result = accountBalanceService.upsertManualSnapshot(id, request);
+		SnapshotUpsertResult result = accountBalanceService.upsertSnapshot(id, request);
 		HttpStatus status = result.created() ? HttpStatus.CREATED : HttpStatus.OK;
 		return ResponseEntity.status(status).body(result.snapshot());
 	}
