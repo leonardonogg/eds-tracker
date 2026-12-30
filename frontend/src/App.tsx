@@ -1,8 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { listAccounts } from './api/accounts';
-import type { AccountResponse, AccountType } from './api/types';
+import { listCategories } from './api/categories';
+import type {
+  AccountResponse,
+  AccountType,
+  TransactionFilterParams,
+  TransactionSummaryParams,
+  TransactionType,
+} from './api/types';
 import { AccountModal } from './components/accounts/AccountModal';
 import {
   groupAccountsByName,
@@ -16,7 +23,23 @@ import { BalanceHeader } from './components/accounts/BalanceHeader';
 import { BalanceSnapshotModal } from './components/accounts/BalanceSnapshotModal';
 import { OnboardingEmptyState } from './components/layout/OnboardingEmptyState';
 import { WorkspaceHeader } from './components/layout/WorkspaceHeader';
+import { MonthCarousel } from './components/transactions/MonthCarousel';
+import { TransactionFilters } from './components/transactions/TransactionFilters';
+import type { CategoryFilterValue } from './components/transactions/transactionMeta';
+import { TransactionSummaryBar } from './components/transactions/TransactionSummaryBar';
+import {
+  TransactionsTable,
+  type TransactionSortField,
+  type TransactionSortState,
+} from './components/transactions/TransactionsTable';
+import { formatMonthLabel, getMonthRange, toYearMonth } from './lib/months';
 import { queryKeys } from './lib/queryKeys';
+
+const PAGE_SIZE = 20;
+const DEFAULT_SORT: TransactionSortState = {
+  field: 'transactionDate',
+  direction: 'desc',
+};
 
 interface AccountModalState {
   open: boolean;
@@ -51,8 +74,38 @@ export function App() {
   const [snapshotWarnings, setSnapshotWarnings] = useState<
     AccountSnapshotWarning[]
   >([]);
+  const [activeMonth, setActiveMonth] = useState<string>(() => toYearMonth());
+  const [isAllTime, setIsAllTime] = useState(false);
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [typeFilter, setTypeFilter] = useState<'' | TransactionType>('');
+  const [categoryFilter, setCategoryFilter] =
+    useState<CategoryFilterValue>('');
+  const [sort, setSort] = useState<TransactionSortState>(DEFAULT_SORT);
+  const [page, setPage] = useState(0);
 
   const accounts = accountsQuery.data ?? [];
+  const categoriesQuery = useQuery({
+    queryKey: queryKeys.categories.all,
+    queryFn: () => listCategories(),
+    enabled: accounts.length > 0,
+  });
+  const categories = categoriesQuery.data ?? [];
+
+  useEffect(() => {
+    const trimmed = searchInput.trim();
+    if (trimmed === debouncedSearch) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(trimmed);
+      setPage(0);
+    }, 250);
+
+    return () => window.clearTimeout(timer);
+  }, [searchInput, debouncedSearch]);
+
   const accountGroups = groupAccountsByName(accounts);
 
   let effectiveSelection: AccountSelection = { mode: 'all' };
@@ -103,6 +156,104 @@ export function App() {
         null)
       : null;
 
+  const summaryParams: TransactionSummaryParams = {};
+  if (effectiveSelection.mode === 'account' && selectedAccount) {
+    summaryParams.accountId = selectedAccount.id;
+  } else if (effectiveSelection.mode === 'group' && activeGroup) {
+    summaryParams.accountIds = activeGroup.accounts.map(
+      (account) => account.id,
+    );
+  }
+  if (!isAllTime) {
+    const { startDate, endDate } = getMonthRange(activeMonth);
+    summaryParams.startDate = startDate;
+    summaryParams.endDate = endDate;
+  }
+  if (debouncedSearch !== '') {
+    summaryParams.search = debouncedSearch;
+  }
+  if (typeFilter !== '') {
+    summaryParams.type = typeFilter;
+  }
+  if (categoryFilter === 'uncategorized') {
+    summaryParams.uncategorized = true;
+  } else if (categoryFilter !== '') {
+    const parsedCategoryId = Number(categoryFilter);
+    if (Number.isInteger(parsedCategoryId) && parsedCategoryId > 0) {
+      summaryParams.categoryId = parsedCategoryId;
+    }
+  }
+
+  const transactionFilterParams: TransactionFilterParams = {
+    ...summaryParams,
+    page,
+    size: PAGE_SIZE,
+    sort: `${sort.field},${sort.direction}`,
+  };
+
+  const hasActiveFilters =
+    searchInput.trim() !== '' || typeFilter !== '' || categoryFilter !== '';
+  const isSummaryFiltered =
+    debouncedSearch !== '' || typeFilter !== '' || categoryFilter !== '';
+  const showAccountColumn = effectiveSelection.mode !== 'account';
+  const periodLabel = isAllTime ? 'All time' : formatMonthLabel(activeMonth);
+
+  function handleSelectAllAccounts() {
+    setSelection({ mode: 'all' });
+    setPage(0);
+  }
+
+  function handleSelectGroup(groupKey: string) {
+    setSelection({ mode: 'group', groupKey });
+    setPage(0);
+  }
+
+  function handleSelectAccount(accountId: number) {
+    setSelection({ mode: 'account', accountId });
+    setPage(0);
+  }
+
+  function handleSelectMonth(yearMonth: string) {
+    setActiveMonth(yearMonth);
+    setIsAllTime(false);
+    setPage(0);
+  }
+
+  function handleToggleAllTime() {
+    setIsAllTime((prev) => !prev);
+    setPage(0);
+  }
+
+  function handleTypeFilterChange(value: '' | TransactionType) {
+    setTypeFilter(value);
+    setPage(0);
+  }
+
+  function handleCategoryFilterChange(value: CategoryFilterValue) {
+    setCategoryFilter(value);
+    setPage(0);
+  }
+
+  function handleClearFilters() {
+    setSearchInput('');
+    setDebouncedSearch('');
+    setTypeFilter('');
+    setCategoryFilter('');
+    setPage(0);
+  }
+
+  function handleSortChange(field: TransactionSortField) {
+    setSort((prev) => {
+      if (prev.field === field) {
+        return { field, direction: prev.direction === 'asc' ? 'desc' : 'asc' };
+      }
+      const defaultDirection =
+        field === 'description' || field === 'type' ? 'asc' : 'desc';
+      return { field, direction: defaultDirection };
+    });
+    setPage(0);
+  }
+
   function openCreateAccountModal(isFirstAccount: boolean) {
     setAccountModalState({
       open: true,
@@ -145,11 +296,13 @@ export function App() {
   ) {
     if (createdAccounts.length === 1) {
       setSelection({ mode: 'account', accountId: createdAccounts[0].id });
+      setPage(0);
     } else if (createdAccounts.length >= 2) {
       setSelection({
         mode: 'group',
         groupKey: normalizeAccountGroupKey(createdAccounts[0].name),
       });
+      setPage(0);
     }
 
     if (warnings.length > 0) {
@@ -169,6 +322,7 @@ export function App() {
         ? { mode: 'all' }
         : prev,
     );
+    setPage(0);
     if (snapshotModalAccountId === accountId) {
       setSnapshotModalAccountId(null);
     }
@@ -232,13 +386,9 @@ export function App() {
               accounts={accounts}
               groups={accountGroups}
               selection={effectiveSelection}
-              onSelectAll={() => setSelection({ mode: 'all' })}
-              onSelectGroup={(groupKey) =>
-                setSelection({ mode: 'group', groupKey })
-              }
-              onSelectAccount={(accountId) =>
-                setSelection({ mode: 'account', accountId })
-              }
+              onSelectAll={handleSelectAllAccounts}
+              onSelectGroup={handleSelectGroup}
+              onSelectAccount={handleSelectAccount}
               onAddAccount={() => openCreateAccountModal(false)}
               onAddType={openAddTypeModal}
             />
@@ -258,15 +408,44 @@ export function App() {
 
             <section
               aria-label="Transactions workspace"
-              className="rounded-2xl border border-dashed border-border-subtle bg-surface/50 px-6 py-10 text-center"
+              className="space-y-4"
             >
-              <h2 className="text-sm font-medium text-text-secondary">
-                Transactions
-              </h2>
-              <p className="mt-1 text-xs text-text-muted">
-                Month carousel, filters, summary bar, and transactions table
-                will appear here in the next step.
-              </p>
+              <MonthCarousel
+                activeMonth={activeMonth}
+                isAllTime={isAllTime}
+                onSelectMonth={handleSelectMonth}
+                onToggleAllTime={handleToggleAllTime}
+              />
+
+              <TransactionFilters
+                searchInput={searchInput}
+                onSearchInputChange={setSearchInput}
+                type={typeFilter}
+                onTypeChange={handleTypeFilterChange}
+                categoryFilter={categoryFilter}
+                onCategoryFilterChange={handleCategoryFilterChange}
+                categories={categories}
+                hasActiveFilters={hasActiveFilters}
+                onClearFilters={handleClearFilters}
+              />
+
+              <TransactionSummaryBar
+                summaryParams={summaryParams}
+                periodLabel={periodLabel}
+                isFiltered={isSummaryFiltered}
+              />
+
+              <TransactionsTable
+                filterParams={transactionFilterParams}
+                showAccountColumn={showAccountColumn}
+                hasActiveFilters={hasActiveFilters}
+                sort={sort}
+                onSortChange={handleSortChange}
+                page={page}
+                pageSize={PAGE_SIZE}
+                onPageChange={setPage}
+                onClearFilters={handleClearFilters}
+              />
             </section>
           </>
         )}

@@ -3,7 +3,9 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as accountsApi from '../../api/accounts';
+import * as categoriesApi from '../../api/categories';
 import { ApiError } from '../../api/client';
+import * as transactionsApi from '../../api/transactions';
 import type {
   AccountBalanceResponse,
   AccountResponse,
@@ -12,6 +14,8 @@ import type {
 import { App } from '../../App';
 
 vi.mock('../../api/accounts');
+vi.mock('../../api/categories');
+vi.mock('../../api/transactions');
 
 const nubankChecking: AccountResponse = {
   id: 1,
@@ -74,6 +78,24 @@ function renderApp() {
 describe('AccountsWorkspace', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(categoriesApi.listCategories).mockResolvedValue([]);
+    vi.mocked(transactionsApi.listTransactions).mockResolvedValue({
+      content: [],
+      page: 0,
+      size: 20,
+      totalElements: 0,
+      totalPages: 0,
+      first: true,
+      last: true,
+    });
+    vi.mocked(transactionsApi.getTransactionSummary).mockResolvedValue({
+      totalIncome: 0,
+      totalExpenses: 0,
+      totalRefunds: 0,
+      netSpending: 0,
+      netCashFlow: 0,
+      transactionCount: 0,
+    });
   });
 
   it('shows only branding and Categories in header and creates multiple account types with optional per-type balances', async () => {
@@ -211,11 +233,11 @@ describe('AccountsWorkspace', () => {
       name: /Transactions workspace/i,
     });
     expect(
-      within(transactionsRegion).queryByRole('button', { name: /Transaction/i }),
-    ).not.toBeInTheDocument();
+      within(transactionsRegion).getByRole('button', { name: /^Transaction$/i }),
+    ).toBeDisabled();
     expect(
-      within(transactionsRegion).queryByRole('button', { name: /Import CSV/i }),
-    ).not.toBeInTheDocument();
+      within(transactionsRegion).getByRole('button', { name: /^Import CSV$/i }),
+    ).toBeDisabled();
   });
 
   it('keeps the created account selected and warns with Balance Details trigger when the optional initial snapshot fails', async () => {
@@ -434,7 +456,11 @@ describe('AccountsWorkspace', () => {
     ).toBeInTheDocument();
 
     // Open + Type modal prefilled with group name and existing types disabled
-    await user.click(screen.getByRole('button', { name: /^Type$/i }));
+    await user.click(
+      within(subTablist.parentElement!).getByRole('button', {
+        name: /^Type$/i,
+      }),
+    );
     const addTypeDialog = await screen.findByRole('dialog', {
       name: /Add Account Type/i,
     });
