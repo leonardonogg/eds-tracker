@@ -531,7 +531,7 @@ describe('TransactionsView', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('formats signed BRL amounts with semantic colors, toggles sorting, paginates, and shows disabled toolbar buttons', async () => {
+  it('formats signed BRL amounts with semantic colors, toggles sorting, paginates, and shows toolbar button states', async () => {
     const user = userEvent.setup();
 
     vi.mocked(transactionsApi.listTransactions).mockImplementation(
@@ -550,10 +550,10 @@ describe('TransactionsView', () => {
 
     await screen.findByText('Acme Corp Salary');
 
-    // Toolbar placeholder buttons are disabled
+    // Toolbar button states: + Transaction enabled, Import CSV disabled
     expect(
       screen.getByRole('button', { name: /^Transaction$/i }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     expect(
       screen.getByRole('button', { name: /^Import CSV$/i }),
     ).toBeDisabled();

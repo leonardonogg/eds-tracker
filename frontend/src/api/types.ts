@@ -153,3 +153,16 @@ export interface ImportResponse {
   skippedDuplicatesCount: number;
   balanceSnapshotUpdated: boolean;
 }
+
+export interface BulkUpdateCategoryRequest {
+  ids: number[];
+  categoryId: number | null;
+}
+
+export interface BulkDeleteTransactionsRequest {
+  ids: number[];
+}
+
+export interface BulkOperationResponse {
+  affectedCount: number;
+}

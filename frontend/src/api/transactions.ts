@@ -1,5 +1,8 @@
 import { apiFetch, buildQueryString } from './client';
 import type {
+  BulkDeleteTransactionsRequest,
+  BulkOperationResponse,
+  BulkUpdateCategoryRequest,
   PageResponse,
   TransactionFilterParams,
   TransactionRequest,
@@ -50,5 +53,23 @@ export function updateTransaction(
 export function deleteTransaction(id: number): Promise<void> {
   return apiFetch<void>(`/api/transactions/${id}`, {
     method: 'DELETE',
+  });
+}
+
+export function bulkUpdateTransactionCategory(
+  request: BulkUpdateCategoryRequest,
+): Promise<BulkOperationResponse> {
+  return apiFetch<BulkOperationResponse>('/api/transactions/bulk-category', {
+    method: 'PATCH',
+    body: JSON.stringify(request),
+  });
+}
+
+export function bulkDeleteTransactions(
+  request: BulkDeleteTransactionsRequest,
+): Promise<BulkOperationResponse> {
+  return apiFetch<BulkOperationResponse>('/api/transactions/bulk-delete', {
+    method: 'POST',
+    body: JSON.stringify(request),
   });
 }

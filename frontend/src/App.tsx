@@ -7,6 +7,7 @@ import type {
   AccountResponse,
   AccountType,
   TransactionFilterParams,
+  TransactionResponse,
   TransactionSummaryParams,
   TransactionType,
 } from './api/types';
@@ -21,11 +22,13 @@ import {
 import { AccountTabs } from './components/accounts/AccountTabs';
 import { BalanceHeader } from './components/accounts/BalanceHeader';
 import { BalanceSnapshotModal } from './components/accounts/BalanceSnapshotModal';
+import { CategoriesModal } from './components/categories/CategoriesModal';
 import { OnboardingEmptyState } from './components/layout/OnboardingEmptyState';
 import { WorkspaceHeader } from './components/layout/WorkspaceHeader';
 import { MonthCarousel } from './components/transactions/MonthCarousel';
 import { TransactionFilters } from './components/transactions/TransactionFilters';
 import type { CategoryFilterValue } from './components/transactions/transactionMeta';
+import { TransactionModal } from './components/transactions/TransactionModal';
 import { TransactionSummaryBar } from './components/transactions/TransactionSummaryBar';
 import {
   TransactionsTable,
@@ -59,6 +62,18 @@ const CLOSED_ACCOUNT_MODAL: AccountModalState = {
   existingGroupTypes: [],
 };
 
+interface TransactionModalState {
+  open: boolean;
+  transaction: TransactionResponse | null;
+  initialConfirmDelete: boolean;
+}
+
+const CLOSED_TRANSACTION_MODAL: TransactionModalState = {
+  open: false,
+  transaction: null,
+  initialConfirmDelete: false,
+};
+
 export function App() {
   const accountsQuery = useQuery({
     queryKey: queryKeys.accounts.list(),
@@ -71,6 +86,9 @@ export function App() {
   const [snapshotModalAccountId, setSnapshotModalAccountId] = useState<
     number | null
   >(null);
+  const [transactionModalState, setTransactionModalState] =
+    useState<TransactionModalState>(CLOSED_TRANSACTION_MODAL);
+  const [categoriesModalOpen, setCategoriesModalOpen] = useState(false);
   const [snapshotWarnings, setSnapshotWarnings] = useState<
     AccountSnapshotWarning[]
   >([]);
@@ -88,7 +106,7 @@ export function App() {
   const categoriesQuery = useQuery({
     queryKey: queryKeys.categories.all,
     queryFn: () => listCategories(),
-    enabled: accounts.length > 0,
+    enabled: accounts.length > 0 || categoriesModalOpen,
   });
   const categories = categoriesQuery.data ?? [];
 
@@ -337,9 +355,40 @@ export function App() {
     );
   }
 
+  function openCreateTransactionModal() {
+    setTransactionModalState({
+      open: true,
+      transaction: null,
+      initialConfirmDelete: false,
+    });
+  }
+
+  function openEditTransactionModal(transaction: TransactionResponse) {
+    setTransactionModalState({
+      open: true,
+      transaction,
+      initialConfirmDelete: false,
+    });
+  }
+
+  function openDeleteTransactionModal(transaction: TransactionResponse) {
+    setTransactionModalState({
+      open: true,
+      transaction,
+      initialConfirmDelete: true,
+    });
+  }
+
+  function handleCategoryDeleted(deletedCategoryId: number) {
+    if (categoryFilter === String(deletedCategoryId)) {
+      setCategoryFilter('');
+      setPage(0);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-canvas text-text-primary">
-      <WorkspaceHeader />
+      <WorkspaceHeader onManageCategories={() => setCategoriesModalOpen(true)} />
 
       <main className="mx-auto max-w-6xl space-y-6 px-6 py-8">
         {accountsQuery.isPending ? (
@@ -437,6 +486,7 @@ export function App() {
 
               <TransactionsTable
                 filterParams={transactionFilterParams}
+                categories={categories}
                 showAccountColumn={showAccountColumn}
                 hasActiveFilters={hasActiveFilters}
                 sort={sort}
@@ -445,6 +495,9 @@ export function App() {
                 pageSize={PAGE_SIZE}
                 onPageChange={setPage}
                 onClearFilters={handleClearFilters}
+                onCreateTransaction={openCreateTransactionModal}
+                onEditTransaction={openEditTransactionModal}
+                onDeleteTransaction={openDeleteTransactionModal}
               />
             </section>
           </>
@@ -469,6 +522,23 @@ export function App() {
         account={snapshotModalAccount}
         onClose={() => setSnapshotModalAccountId(null)}
         onSnapshotSaved={dismissSnapshotWarning}
+      />
+
+      <TransactionModal
+        open={transactionModalState.open}
+        transaction={transactionModalState.transaction}
+        initialConfirmDelete={transactionModalState.initialConfirmDelete}
+        accounts={accounts}
+        categories={categories}
+        defaultAccountId={selectedAccount?.id ?? null}
+        onClose={() => setTransactionModalState(CLOSED_TRANSACTION_MODAL)}
+      />
+
+      <CategoriesModal
+        open={categoriesModalOpen}
+        categories={categories}
+        onClose={() => setCategoriesModalOpen(false)}
+        onCategoryDeleted={handleCategoryDeleted}
       />
     </div>
   );
