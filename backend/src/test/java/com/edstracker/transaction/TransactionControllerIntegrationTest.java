@@ -1,8 +1,11 @@
 package com.edstracker.transaction;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.LongStream;
 
 import com.edstracker.TestcontainersConfiguration;
 import com.edstracker.account.Account;
@@ -17,6 +20,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,6 +41,9 @@ class TransactionControllerIntegrationTest {
 
 	@Autowired
 	private CategoryRepository categoryRepository;
+
+	@Autowired
+	private JdbcTemplate jdbcTemplate;
 
 	private Account primaryAccount;
 	private Account secondaryAccount;
@@ -1055,6 +1062,272 @@ class TransactionControllerIntegrationTest {
 				.bodyJson();
 		invalidDateParam.extractingPath("$.title").isEqualTo("Bad Request");
 		invalidDateParam.extractingPath("$.detail").isEqualTo("Invalid value for parameter 'startDate'");
+	}
+
+	@Test
+	void bulkUpdateCategorySetsAndClearsAtomicallyWithDeduplication() {
+		Transaction alreadyCategorized = saveTransaction(
+				primaryAccount, groceriesCategory, LocalDate.of(2026, 12, 1),
+				"Market", "50.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null
+		);
+		Transaction imported = saveTransaction(
+				primaryAccount, salaryCategory, LocalDate.of(2026, 12, 2),
+				"Imported purchase", "80.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW,
+				"ext-bulk-1", "c".repeat(64)
+		);
+		Transaction uncategorized = saveTransaction(
+				secondaryAccount, null, LocalDate.of(2026, 12, 3),
+				"Coffee", "12.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null
+		);
+		Transaction untouched = saveTransaction(
+				secondaryAccount, salaryCategory, LocalDate.of(2026, 12, 4),
+				"Untouched salary", "3000.00", TransactionType.INCOME, TransactionDirection.INFLOW, null, null
+		);
+
+		jdbcTemplate.update(
+				"UPDATE transactions SET updated_at = updated_at - INTERVAL '1 hour' WHERE id = ?",
+				imported.getId()
+		);
+		Instant importedUpdatedBefore = transactionRepository.findById(imported.getId())
+				.orElseThrow()
+				.getUpdatedAt();
+
+		// Set category with duplicate ID in payload
+		assertThat(mockMvc.patch()
+				.uri("/api/transactions/bulk-category")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "ids": [%d, %d, %d, %d],
+						  "categoryId": %d
+						}
+						""".formatted(
+						alreadyCategorized.getId(),
+						alreadyCategorized.getId(),
+						imported.getId(),
+						uncategorized.getId(),
+						groceriesCategory.getId()
+				)))
+				.hasStatusOk()
+				.bodyJson()
+				.isStrictlyEqualTo("""
+						{
+						  "affectedCount": 3
+						}
+						""");
+
+		Transaction reloadedAlready = transactionRepository.findWithDetailsById(alreadyCategorized.getId()).orElseThrow();
+		Transaction reloadedImported = transactionRepository.findWithDetailsById(imported.getId()).orElseThrow();
+		Transaction reloadedUncategorized = transactionRepository.findWithDetailsById(uncategorized.getId()).orElseThrow();
+		Transaction reloadedUntouched = transactionRepository.findWithDetailsById(untouched.getId()).orElseThrow();
+
+		assertThat(reloadedAlready.getCategory().getId()).isEqualTo(groceriesCategory.getId());
+		assertThat(reloadedImported.getCategory().getId()).isEqualTo(groceriesCategory.getId());
+		assertThat(reloadedImported.getExternalId()).isEqualTo("ext-bulk-1");
+		assertThat(reloadedImported.getFingerprint()).isEqualTo("c".repeat(64));
+		assertThat(reloadedImported.getUpdatedAt()).isAfter(importedUpdatedBefore);
+		assertThat(reloadedUncategorized.getCategory().getId()).isEqualTo(groceriesCategory.getId());
+		assertThat(reloadedUntouched.getCategory().getId()).isEqualTo(salaryCategory.getId());
+
+		// Clear category with explicit null
+		assertThat(mockMvc.patch()
+				.uri("/api/transactions/bulk-category")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "ids": [%d, %d],
+						  "categoryId": null
+						}
+						""".formatted(alreadyCategorized.getId(), imported.getId())))
+				.hasStatusOk()
+				.bodyJson()
+				.isStrictlyEqualTo("""
+						{
+						  "affectedCount": 2
+						}
+						""");
+
+		assertThat(transactionRepository.findWithDetailsById(alreadyCategorized.getId()).orElseThrow().getCategory()).isNull();
+		assertThat(transactionRepository.findWithDetailsById(imported.getId()).orElseThrow().getCategory()).isNull();
+		assertThat(transactionRepository.findWithDetailsById(uncategorized.getId()).orElseThrow().getCategory().getId())
+				.isEqualTo(groceriesCategory.getId());
+
+		// Clear category with omitted categoryId
+		assertThat(mockMvc.patch()
+				.uri("/api/transactions/bulk-category")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "ids": [%d]
+						}
+						""".formatted(uncategorized.getId())))
+				.hasStatusOk()
+				.bodyJson()
+				.isStrictlyEqualTo("""
+						{
+						  "affectedCount": 1
+						}
+						""");
+
+		assertThat(transactionRepository.findWithDetailsById(uncategorized.getId()).orElseThrow().getCategory()).isNull();
+		assertThat(transactionRepository.findWithDetailsById(untouched.getId()).orElseThrow().getCategory().getId())
+				.isEqualTo(salaryCategory.getId());
+	}
+
+	@Test
+	void bulkDeleteRemovesRequestedTransactionsWithDeduplication() {
+		Transaction first = saveTransaction(
+				primaryAccount, groceriesCategory, LocalDate.of(2026, 12, 1),
+				"First", "25.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null
+		);
+		Transaction second = saveTransaction(
+				secondaryAccount, null, LocalDate.of(2026, 12, 2),
+				"Second", "40.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null
+		);
+		Transaction survivor = saveTransaction(
+				primaryAccount, salaryCategory, LocalDate.of(2026, 12, 3),
+				"Survivor", "500.00", TransactionType.INCOME, TransactionDirection.INFLOW, null, null
+		);
+
+		assertThat(mockMvc.post()
+				.uri("/api/transactions/bulk-delete")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "ids": [%d, %d, %d]
+						}
+						""".formatted(first.getId(), first.getId(), second.getId())))
+				.hasStatusOk()
+				.bodyJson()
+				.isStrictlyEqualTo("""
+						{
+						  "affectedCount": 2
+						}
+						""");
+
+		assertThat(transactionRepository.findById(first.getId())).isEmpty();
+		assertThat(transactionRepository.findById(second.getId())).isEmpty();
+		assertThat(transactionRepository.findById(survivor.getId())).isPresent();
+	}
+
+	@Test
+	void bulkEndpointsRollBackAndReturn404WhenAnyTransactionOrCategoryIsMissing() {
+		Transaction first = saveTransaction(
+				primaryAccount, salaryCategory, LocalDate.of(2026, 12, 1),
+				"Keep me", "100.00", TransactionType.INCOME, TransactionDirection.INFLOW, null, null
+		);
+
+		// bulk-category with one missing transaction ID rolls back update on valid ID
+		var missingTxCategoryBody = assertThat(mockMvc.patch()
+				.uri("/api/transactions/bulk-category")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "ids": [%d, 99999],
+						  "categoryId": %d
+						}
+						""".formatted(first.getId(), groceriesCategory.getId())))
+				.hasStatus(404)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+		missingTxCategoryBody.extractingPath("$.title").isEqualTo("Resource Not Found");
+		assertThat(transactionRepository.findWithDetailsById(first.getId()).orElseThrow().getCategory().getId())
+				.isEqualTo(salaryCategory.getId());
+
+		// bulk-category with missing categoryId returns 404 and leaves transaction unchanged
+		var missingCategoryBody = assertThat(mockMvc.patch()
+				.uri("/api/transactions/bulk-category")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "ids": [%d],
+						  "categoryId": 99999
+						}
+						""".formatted(first.getId())))
+				.hasStatus(404)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+		missingCategoryBody.extractingPath("$.title").isEqualTo("Resource Not Found");
+		assertThat(transactionRepository.findWithDetailsById(first.getId()).orElseThrow().getCategory().getId())
+				.isEqualTo(salaryCategory.getId());
+
+		// bulk-delete with one missing transaction ID rolls back delete on valid ID
+		var missingTxDeleteBody = assertThat(mockMvc.post()
+				.uri("/api/transactions/bulk-delete")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "ids": [%d, 99999]
+						}
+						""".formatted(first.getId())))
+				.hasStatus(404)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+		missingTxDeleteBody.extractingPath("$.title").isEqualTo("Resource Not Found");
+		assertThat(transactionRepository.findById(first.getId())).isPresent();
+	}
+
+	@Test
+	void bulkEndpointsReturn400ProblemDetailOnValidationErrors() {
+		Transaction existing = saveTransaction(
+				primaryAccount, null, LocalDate.of(2026, 12, 1),
+				"Existing", "10.00", TransactionType.EXPENSE, TransactionDirection.OUTFLOW, null, null
+		);
+		String tooManyIds = LongStream.rangeClosed(1, 101)
+				.mapToObj(Long::toString)
+				.collect(Collectors.joining(", "));
+
+		// Empty and missing ids
+		for (String payload : new String[] { "{\"ids\": []}", "{}" }) {
+			assertBulkValidationError(mockMvc.patch()
+					.uri("/api/transactions/bulk-category")
+					.contentType(MediaType.APPLICATION_JSON)
+					.content(payload), "ids");
+			assertBulkValidationError(mockMvc.post()
+					.uri("/api/transactions/bulk-delete")
+					.contentType(MediaType.APPLICATION_JSON)
+					.content(payload), "ids");
+		}
+
+		// More than 100 IDs
+		assertBulkValidationError(mockMvc.patch()
+				.uri("/api/transactions/bulk-category")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{ "ids": [%s], "categoryId": %d }
+						""".formatted(tooManyIds, groceriesCategory.getId())), "ids");
+		assertBulkValidationError(mockMvc.post()
+				.uri("/api/transactions/bulk-delete")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{ "ids": [%s] }
+						""".formatted(tooManyIds)), "ids");
+
+		// Zero, negative, and null elements
+		for (String invalidIds : new String[] { "[0]", "[-1]", "[%d, null]".formatted(existing.getId()) }) {
+			String expectedField = invalidIds.contains("null") ? "ids[1]" : "ids[0]";
+			assertBulkValidationError(mockMvc.patch()
+					.uri("/api/transactions/bulk-category")
+					.contentType(MediaType.APPLICATION_JSON)
+					.content("""
+							{ "ids": %s, "categoryId": %d }
+							""".formatted(invalidIds, groceriesCategory.getId())), expectedField);
+			assertBulkValidationError(mockMvc.post()
+					.uri("/api/transactions/bulk-delete")
+					.contentType(MediaType.APPLICATION_JSON)
+					.content("""
+							{ "ids": %s }
+							""".formatted(invalidIds)), expectedField);
+		}
+	}
+
+	private void assertBulkValidationError(MockMvcTester.MockMvcRequestBuilder request, String expectedErrorField) {
+		var body = assertThat(request)
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+				.bodyJson();
+		body.extractingPath("$.title").isEqualTo("Validation Failed");
+		body.extractingPath("$.errors['" + expectedErrorField + "']").isNotNull();
 	}
 
 	private void assertSummary(
