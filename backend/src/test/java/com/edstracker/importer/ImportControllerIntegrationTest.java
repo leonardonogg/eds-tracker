@@ -77,6 +77,7 @@ class ImportControllerIntegrationTest {
 		firstImport.extractingPath("$.importedCount").isEqualTo(5);
 		firstImport.extractingPath("$.skippedDuplicatesCount").isEqualTo(0);
 		firstImport.extractingPath("$.balanceSnapshotUpdated").isEqualTo(false);
+		firstImport.extractingPath("$.detectedBalanceSnapshot").isNull();
 
 		List<Transaction> saved = transactionRepository.findAll();
 		assertThat(saved).hasSize(5);
@@ -151,6 +152,7 @@ class ImportControllerIntegrationTest {
 		firstImport.extractingPath("$.importedCount").isEqualTo(5);
 		firstImport.extractingPath("$.skippedDuplicatesCount").isEqualTo(0);
 		firstImport.extractingPath("$.balanceSnapshotUpdated").isEqualTo(false);
+		firstImport.extractingPath("$.detectedBalanceSnapshot").isNull();
 
 		List<Transaction> identicalCharges = transactionRepository.findAll().stream()
 				.filter(tx -> tx.getDescription().equals("Cafe Exemplo"))
@@ -229,6 +231,9 @@ class ImportControllerIntegrationTest {
 		firstImport.extractingPath("$.importedCount").isEqualTo(5);
 		firstImport.extractingPath("$.skippedDuplicatesCount").isEqualTo(0);
 		firstImport.extractingPath("$.balanceSnapshotUpdated").isEqualTo(true);
+		firstImport.extractingPath("$.detectedBalanceSnapshot.asOfDate").isEqualTo("2026-11-10");
+		firstImport.extractingPath("$.detectedBalanceSnapshot.balance").asNumber()
+				.satisfies(val -> assertThat(new BigDecimal(val.toString())).isEqualByComparingTo("350.00"));
 
 		var balance = assertThat(mockMvc.get().uri("/api/accounts/{id}/balance", checkingAccount.getId()))
 				.hasStatusOk()
@@ -266,6 +271,39 @@ class ImportControllerIntegrationTest {
 			assertThat(snapshot.getAsOfDate()).isEqualTo(LocalDate.of(2026, 11, 10));
 			assertThat(snapshot.getBalance()).isEqualByComparingTo("425.75");
 		});
+	}
+
+	@Test
+	void importsMercadoPagoWithApplyBalanceSnapshotFalseWithoutWritingSnapshot() throws IOException {
+		byte[] fixture = loadFixture("fixtures/mercado-pago-checking-sample.csv");
+
+		var body = assertThat(upload(checkingAccount.getId(), "mercado-pago.csv", fixture)
+				.param("applyBalanceSnapshot", "false"))
+				.hasStatusOk()
+				.bodyJson();
+
+		body.extractingPath("$.accountId").isEqualTo(checkingAccount.getId().intValue());
+		body.extractingPath("$.detectedFormat").isEqualTo("MERCADO_PAGO_CHECKING");
+		body.extractingPath("$.totalRows").isEqualTo(5);
+		body.extractingPath("$.importedCount").isEqualTo(5);
+		body.extractingPath("$.skippedDuplicatesCount").isEqualTo(0);
+		body.extractingPath("$.balanceSnapshotUpdated").isEqualTo(false);
+		body.extractingPath("$.detectedBalanceSnapshot.asOfDate").isEqualTo("2026-11-10");
+		body.extractingPath("$.detectedBalanceSnapshot.balance").asNumber()
+				.satisfies(val -> assertThat(new BigDecimal(val.toString())).isEqualByComparingTo("350.00"));
+
+		assertThat(transactionRepository.count()).isEqualTo(5);
+		assertThat(balanceSnapshotRepository.count()).isZero();
+	}
+
+	@Test
+	void rejectsInvalidApplyBalanceSnapshotParameter() throws IOException {
+		byte[] fixture = loadFixture("fixtures/nubank-checking-sample.csv");
+
+		assertThat(upload(checkingAccount.getId(), "nubank-checking.csv", fixture)
+				.param("applyBalanceSnapshot", "invalid"))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
 	}
 
 	@Test

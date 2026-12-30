@@ -220,6 +220,85 @@ class AccountBalanceControllerIntegrationTest {
 	}
 
 	@Test
+	void createsAndUpdatesStatementSnapshotViaApiWithoutOverwritingManualAndDefaultsNullSourceToManual() {
+		LocalDate date = LocalDate.of(2026, 12, 10);
+
+		// Explicit source=null defaults to MANUAL (201)
+		var manualCreated = assertThat(mockMvc.post()
+				.uri("/api/accounts/{id}/balance-snapshots", primaryAccount.getId())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "balance": 300.00,
+						  "asOfDate": "2026-12-10",
+						  "source": null
+						}
+						"""))
+				.hasStatus(201)
+				.bodyJson();
+		manualCreated.extractingPath("$.source").isEqualTo("MANUAL");
+
+		// Explicit source=STATEMENT creates separate snapshot on same date (201)
+		var statementCreated = assertThat(mockMvc.post()
+				.uri("/api/accounts/{id}/balance-snapshots", primaryAccount.getId())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "balance": 420.50,
+						  "asOfDate": "2026-12-10",
+						  "source": "STATEMENT"
+						}
+						"""))
+				.hasStatus(201)
+				.bodyJson();
+		statementCreated.extractingPath("$.source").isEqualTo("STATEMENT");
+		statementCreated.extractingPath("$.balance").asNumber()
+				.satisfies(val -> assertThat(new BigDecimal(val.toString())).isEqualByComparingTo("420.50"));
+
+		// Repeating source=STATEMENT on same date updates in place (200)
+		var statementUpdated = assertThat(mockMvc.post()
+				.uri("/api/accounts/{id}/balance-snapshots", primaryAccount.getId())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "balance": 455.25,
+						  "asOfDate": "2026-12-10",
+						  "source": "STATEMENT"
+						}
+						"""))
+				.hasStatusOk()
+				.bodyJson();
+		statementUpdated.extractingPath("$.source").isEqualTo("STATEMENT");
+		statementUpdated.extractingPath("$.balance").asNumber()
+				.satisfies(val -> assertThat(new BigDecimal(val.toString())).isEqualByComparingTo("455.25"));
+
+		assertThat(balanceSnapshotRepository.findByAccountIdAndAsOfDateAndSource(
+				primaryAccount.getId(), date, BalanceSnapshotSource.MANUAL
+		)).get()
+				.extracting(AccountBalanceSnapshot::getBalance)
+				.isEqualTo(new BigDecimal("300.00"));
+		assertThat(balanceSnapshotRepository.findByAccountIdAndAsOfDateAndSource(
+				primaryAccount.getId(), date, BalanceSnapshotSource.STATEMENT
+		)).get()
+				.extracting(AccountBalanceSnapshot::getBalance)
+				.isEqualTo(new BigDecimal("455.25"));
+
+		// Invalid source returns 400 ProblemDetail
+		assertThat(mockMvc.post()
+				.uri("/api/accounts/{id}/balance-snapshots", primaryAccount.getId())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "balance": 100.00,
+						  "asOfDate": "2026-12-10",
+						  "source": "INVALID"
+						}
+						"""))
+				.hasStatus(400)
+				.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
+	}
+
+	@Test
 	void returns400ProblemDetailOnInvalidBalanceSnapshotPayload() {
 		var nullFields = assertThat(mockMvc.post()
 				.uri("/api/accounts/{id}/balance-snapshots", primaryAccount.getId())

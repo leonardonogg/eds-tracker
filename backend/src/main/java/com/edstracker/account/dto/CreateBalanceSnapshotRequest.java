@@ -3,8 +3,10 @@ package com.edstracker.account.dto;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 
+import com.edstracker.account.BalanceSnapshotSource;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotNull;
+import org.jspecify.annotations.Nullable;
 
 public record CreateBalanceSnapshotRequest(
 		@NotNull(message = "must not be null")
@@ -12,6 +14,8 @@ public record CreateBalanceSnapshotRequest(
 		BigDecimal balance,
 
 		@NotNull(message = "must not be null")
-		LocalDate asOfDate
+		LocalDate asOfDate,
+
+		@Nullable BalanceSnapshotSource source
 ) {
 }

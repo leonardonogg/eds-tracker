@@ -23,6 +23,7 @@ import { AccountTabs } from './components/accounts/AccountTabs';
 import { BalanceHeader } from './components/accounts/BalanceHeader';
 import { BalanceSnapshotModal } from './components/accounts/BalanceSnapshotModal';
 import { CategoriesModal } from './components/categories/CategoriesModal';
+import { ImportModal } from './components/imports/ImportModal';
 import { OnboardingEmptyState } from './components/layout/OnboardingEmptyState';
 import { WorkspaceHeader } from './components/layout/WorkspaceHeader';
 import { MonthCarousel } from './components/transactions/MonthCarousel';
@@ -89,6 +90,7 @@ export function App() {
   const [transactionModalState, setTransactionModalState] =
     useState<TransactionModalState>(CLOSED_TRANSACTION_MODAL);
   const [categoriesModalOpen, setCategoriesModalOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
   const [snapshotWarnings, setSnapshotWarnings] = useState<
     AccountSnapshotWarning[]
   >([]);
@@ -496,6 +498,7 @@ export function App() {
                 onPageChange={setPage}
                 onClearFilters={handleClearFilters}
                 onCreateTransaction={openCreateTransactionModal}
+                onImportCsv={() => setImportModalOpen(true)}
                 onEditTransaction={openEditTransactionModal}
                 onDeleteTransaction={openDeleteTransactionModal}
               />
@@ -540,6 +543,14 @@ export function App() {
         categories={categories}
         onClose={() => setCategoriesModalOpen(false)}
         onCategoryDeleted={handleCategoryDeleted}
+      />
+
+      <ImportModal
+        open={importModalOpen}
+        accounts={accounts}
+        defaultAccountId={selectedAccount?.id ?? null}
+        defaultGroupKey={activeGroup?.key ?? null}
+        onClose={() => setImportModalOpen(false)}
       />
     </div>
   );

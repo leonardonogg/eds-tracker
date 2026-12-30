@@ -57,7 +57,7 @@ export function listBalanceSnapshots(
   );
 }
 
-export function upsertManualBalanceSnapshot(
+export function upsertBalanceSnapshot(
   accountId: number,
   request: CreateBalanceSnapshotRequest,
 ): Promise<BalanceSnapshotResponse> {
@@ -68,6 +68,13 @@ export function upsertManualBalanceSnapshot(
       body: JSON.stringify(request),
     },
   );
+}
+
+export function upsertManualBalanceSnapshot(
+  accountId: number,
+  request: CreateBalanceSnapshotRequest,
+): Promise<BalanceSnapshotResponse> {
+  return upsertBalanceSnapshot(accountId, request);
 }
 
 export function deleteBalanceSnapshot(
